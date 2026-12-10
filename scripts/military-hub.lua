@@ -1,14 +1,25 @@
 local ok, err = pcall(function()
-    if not game:IsLoaded() then game.Loaded:Wait() end
-    repeat task.wait() until game.Players.LocalPlayer
+    if not game:IsLoaded() then
+        game.Loaded:Wait()
+    end
 
-    local Players = game:GetService("Players")
-    local RunService = game:GetService("RunService")
-    local UserInputService = game:GetService("UserInputService")
-    local TeleportService = game:GetService("TeleportService")
-    local Lighting = game:GetService("Lighting")
-    local VirtualUser = game:GetService("VirtualUser")
-    local LocalPlayer = Players.LocalPlayer
+    repeat
+        task.wait()
+    until game.Players.LocalPlayer
+
+    local Services = {
+        Players = game:GetService("Players"),
+        RunService = game:GetService("RunService"),
+        UserInputService = game:GetService("UserInputService"),
+        TeleportService = game:GetService("TeleportService"),
+        Lighting = game:GetService("Lighting"),
+        VirtualUser = game:GetService("VirtualUser"),
+        GuiService = game:GetService("GuiService"),
+        HttpService = game:GetService("HttpService"),
+        StarterGui = game:GetService("StarterGui"),
+    }
+
+    local LocalPlayer = Services.Players.LocalPlayer
     local Camera = workspace.CurrentCamera
 
     local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
@@ -26,172 +37,389 @@ local ok, err = pcall(function()
 
     task.wait(0.5)
 
-    local Main = Window:CreateTab({ name = "Main" })
-    local EspTab = Window:CreateTab({ name = "ESP" })
-    local AimTab = Window:CreateTab({ name = "Aimbot" })
-    local MoveTab = Window:CreateTab({ name = "Movement" })
-    local TpTab = Window:CreateTab({ name = "Teleport" })
-    local CashTab = Window:CreateTab({ name = "Cash" })
-    local MiscTab = Window:CreateTab({ name = "Misc" })
-
-    local Config = {
-        espEnabled = false,
-        espNames = true,
-        espHealth = true,
-        espDistance = true,
-        espSpeed = true,
-        espOutline = true,
-        espFill = true,
-        espColor = Color3.fromRGB(255, 0, 0),
-        aimbot = false,
-        aimFov = 120,
-        aimWallCheck = true,
-        noclip = false,
-        infJump = false,
-        walkSpeed = 16,
-        jumpPower = 50,
-        autoCash = false,
-        cashDelay = 1,
-        fullbright = false,
-        noFog = false,
-        antiAfk = false,
-        autoPrompt = false,
+    local Defaults = {
+        esp = {
+            enabled = false,
+            showName = true,
+            showHealth = true,
+            showDistance = true,
+            showSpeed = true,
+            showOutline = true,
+            showFill = true,
+            color = Color3.fromRGB(255, 0, 0),
+            friendColor = Color3.fromRGB(0, 255, 120),
+        },
+        aim = {
+            enabled = false,
+            fov = 120,
+            wallCheck = true,
+            smoothness = 1,
+        },
+        movement = {
+            walkSpeed = 16,
+            jumpPower = 50,
+            noclip = false,
+            infiniteJump = false,
+        },
+        cash = {
+            enabled = false,
+            delay = 1,
+        },
+        visuals = {
+            fullbright = false,
+            noFog = false,
+            fpsBoost = false,
+            removeGrass = false,
+            cameraFov = 70,
+        },
+        misc = {
+            antiAfk = false,
+            autoPrompt = false,
+            autoRejoin = false,
+            clickTp = false,
+        },
+        keys = {
+            noclip = Enum.KeyCode.N,
+            clickTp = Enum.KeyCode.T,
+            menu = Enum.KeyCode.RightShift,
+        },
     }
 
-    local espObjects = {}
-    local friendList = {}
-    local running = true
-    local friendlyDropdown = nil
-    local tpDropdown = nil
-    local collecting = false
-
-    local lightingBackup = nil
-
-    local function notify(t, c)
-        pcall(function() Window:Notify({ title = t, content = c, duration = 3 }) end)
+    local function deepCopy(source)
+        local copy = {}
+        for key, value in pairs(source) do
+            if type(value) == "table" then
+                copy[key] = deepCopy(value)
+            else
+                copy[key] = value
+            end
+        end
+        return copy
     end
 
-    local function getRoot()
-        local c = LocalPlayer.Character
-        return c and c:FindFirstChild("HumanoidRootPart")
+    local Settings = deepCopy(Defaults)
+    local UiState = {
+        running = true,
+        targetPlayer = nil,
+        spectating = false,
+        oldFov = Camera.FieldOfView,
+        oldCharacterSize = nil,
+    }
+    local Friends = {}
+    local Connections = {}
+
+    local function addConnection(signal, handler)
+        local connection = signal:Connect(handler)
+        table.insert(Connections, connection)
+        return connection
     end
 
-    local function getHumanoid()
-        local c = LocalPlayer.Character
-        return c and c:FindFirstChildOfClass("Humanoid")
+    local function notify(title, content)
+        pcall(function()
+            Window:Notify({
+                title = title,
+                content = content,
+                duration = 3,
+            })
+        end)
     end
 
-    local function isFriend(plr)
-        return friendList[plr.Name] == true
+    local CharacterController = {}
+
+    function CharacterController.getCharacter()
+        return LocalPlayer.Character
     end
 
-    local function canSee(target)
-        if not Config.aimWallCheck then return true end
-        local root = getRoot()
-        local head = target.Character and target.Character:FindFirstChild("Head")
-        if not root or not head then return false end
+    function CharacterController.getRoot()
+        local character = LocalPlayer.Character
+        return character and character:FindFirstChild("HumanoidRootPart")
+    end
+
+    function CharacterController.getHumanoid()
+        local character = LocalPlayer.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        if humanoid and humanoid.Health > 0 then
+            return humanoid
+        end
+        return nil
+    end
+
+    function CharacterController.applyMovement()
+        local humanoid = CharacterController.getHumanoid()
+        if not humanoid then
+            return
+        end
+        humanoid.WalkSpeed = Settings.movement.walkSpeed
+        humanoid.UseJumpPower = true
+        humanoid.JumpPower = Settings.movement.jumpPower
+    end
+
+    local function isFriend(player)
+        return Friends[player.Name] == true
+    end
+
+    local function getOtherPlayerNames()
+        local names = {}
+        for _, player in ipairs(Services.Players:GetPlayers()) do
+            if player ~= LocalPlayer then
+                table.insert(names, player.Name)
+            end
+        end
+        table.sort(names)
+        return names
+    end
+
+    local function hasLineOfSight(player)
+        if not Settings.aim.wallCheck then
+            return true
+        end
+        local root = CharacterController.getRoot()
+        local head = player.Character and player.Character:FindFirstChild("Head")
+        if not root or not head then
+            return false
+        end
         local params = RaycastParams.new()
         params.FilterType = Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances = {LocalPlayer.Character, target.Character}
-        local result = workspace:Raycast(root.Position, (head.Position - root.Position), params)
-        return result == nil
+        params.FilterDescendantsInstances = { LocalPlayer.Character, player.Character }
+        return workspace:Raycast(root.Position, head.Position - root.Position, params) == nil
     end
 
-    local function getTargetInFov()
-        local closest, dist = nil, Config.aimFov
-        local mouse = UserInputService:GetMouseLocation()
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if plr ~= LocalPlayer and not isFriend(plr) and plr.Character then
-                local head = plr.Character:FindFirstChild("Head")
-                local hum = plr.Character:FindFirstChildOfClass("Humanoid")
-                if head and hum and hum.Health > 0 and canSee(plr) then
-                    local pos, onScreen = Camera:WorldToViewportPoint(head.Position)
+    local AimController = {}
+
+    function AimController.findTarget()
+        local mouse = Services.UserInputService:GetMouseLocation()
+        local bestPlayer = nil
+        local bestDistance = Settings.aim.fov
+
+        for _, player in ipairs(Services.Players:GetPlayers()) do
+            if player ~= LocalPlayer and not isFriend(player) and player.Character then
+                local head = player.Character:FindFirstChild("Head")
+                local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+                if head and humanoid and humanoid.Health > 0 and hasLineOfSight(player) then
+                    local screenPosition, onScreen = Camera:WorldToViewportPoint(head.Position)
                     if onScreen then
-                        local d = (Vector2.new(pos.X, pos.Y) - mouse).Magnitude
-                        if d < dist then
-                            closest = plr
-                            dist = d
+                        local distance = (Vector2.new(screenPosition.X, screenPosition.Y) - mouse).Magnitude
+                        if distance < bestDistance then
+                            bestPlayer = player
+                            bestDistance = distance
                         end
                     end
                 end
             end
         end
-        return closest
+
+        return bestPlayer
     end
 
-    local function getPlayerNames()
-        local names = {}
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if plr ~= LocalPlayer then
-                table.insert(names, plr.Name)
+    function AimController.isHoldingAim()
+        return Services.UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+    end
+
+    function AimController.focus(target)
+        local head = target and target.Character and target.Character:FindFirstChild("Head")
+        if not head then
+            return
+        end
+        local desired = CFrame.new(Camera.CFrame.Position, head.Position)
+        local alpha = 1 / math.max(Settings.aim.smoothness, 1)
+        Camera.CFrame = Camera.CFrame:Lerp(desired, alpha)
+    end
+
+    local EspController = {}
+    EspController.objects = {}
+
+    function EspController.create(player)
+        local character = player.Character
+        local head = character and character:FindFirstChild("Head")
+        if not head then
+            return
+        end
+
+        local highlight = Instance.new("Highlight")
+        highlight.FillColor = Settings.esp.color
+        highlight.OutlineColor = Settings.esp.color
+        highlight.FillTransparency = Settings.esp.showFill and 0.6 or 1
+        highlight.OutlineTransparency = Settings.esp.showOutline and 0 or 1
+        highlight.Parent = character
+
+        local billboard = Instance.new("BillboardGui")
+        billboard.Name = "MilitaryHubEsp"
+        billboard.Size = UDim2.new(0, 160, 0, 72)
+        billboard.StudsOffset = Vector3.new(0, 3, 0)
+        billboard.AlwaysOnTop = true
+        billboard.Parent = head
+
+        local label = Instance.new("TextLabel")
+        label.Size = UDim2.fromScale(1, 1)
+        label.BackgroundTransparency = 1
+        label.TextColor3 = Color3.new(1, 1, 1)
+        label.TextStrokeTransparency = 0.35
+        label.Font = Enum.Font.GothamSemibold
+        label.TextSize = 13
+        label.Text = ""
+        label.Parent = billboard
+
+        EspController.objects[player] = {
+            character = character,
+            highlight = highlight,
+            billboard = billboard,
+            label = label,
+        }
+    end
+
+    function EspController.remove(player)
+        local entry = EspController.objects[player]
+        if not entry then
+            return
+        end
+        if entry.highlight then
+            entry.highlight:Destroy()
+        end
+        if entry.billboard then
+            entry.billboard:Destroy()
+        end
+        EspController.objects[player] = nil
+    end
+
+    function EspController.clear()
+        for player in pairs(EspController.objects) do
+            EspController.remove(player)
+        end
+    end
+
+    function EspController.refresh(player)
+        local character = player.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+        local head = character and character:FindFirstChild("Head")
+
+        if not (character and humanoid and rootPart and head and humanoid.Health > 0) then
+            EspController.remove(player)
+            return
+        end
+
+        local entry = EspController.objects[player]
+        if not entry or entry.character ~= character then
+            EspController.remove(player)
+            EspController.create(player)
+            entry = EspController.objects[player]
+        end
+        if not entry then
+            return
+        end
+
+        local friend = isFriend(player)
+        local color = friend and Settings.esp.friendColor or Settings.esp.color
+        local localRoot = CharacterController.getRoot()
+        local lines = {}
+
+        if Settings.esp.showName then
+            table.insert(lines, player.DisplayName .. (friend and " [F]" or ""))
+        end
+        if Settings.esp.showHealth then
+            table.insert(lines, string.format("HP %d", math.floor(humanoid.Health)))
+        end
+        if Settings.esp.showDistance and localRoot then
+            table.insert(lines, string.format("%dm", math.floor((rootPart.Position - localRoot.Position).Magnitude)))
+        end
+        if Settings.esp.showSpeed then
+            table.insert(lines, string.format("%d spd", math.floor(rootPart.AssemblyLinearVelocity.Magnitude)))
+        end
+
+        entry.label.Text = table.concat(lines, "\n")
+        entry.highlight.FillColor = color
+        entry.highlight.OutlineColor = color
+        entry.highlight.FillTransparency = Settings.esp.showFill and 0.6 or 1
+        entry.highlight.OutlineTransparency = Settings.esp.showOutline and 0 or 1
+    end
+
+    function EspController.update()
+        if not Settings.esp.enabled then
+            EspController.clear()
+            return
+        end
+        for _, player in ipairs(Services.Players:GetPlayers()) do
+            if player ~= LocalPlayer then
+                EspController.refresh(player)
             end
         end
-        return names
+        for player in pairs(EspController.objects) do
+            if not player.Parent then
+                EspController.remove(player)
+            end
+        end
     end
 
-    local function findAllCashPads()
+    local CashController = {}
+    CashController.collecting = false
+
+    function CashController.findPads()
         local pads = {}
         local plots = workspace:FindFirstChild("Plots")
-        if not plots then return pads end
-        for _, d in ipairs(plots:GetDescendants()) do
-            if d.Name == "CollectPad" and d:IsA("BasePart") and d:FindFirstChildWhichIsA("TouchTransmitter", true) then
-                table.insert(pads, d)
+        if not plots then
+            return pads
+        end
+        for _, descendant in ipairs(plots:GetDescendants()) do
+            if descendant.Name == "CollectPad"
+                and descendant:IsA("BasePart")
+                and descendant:FindFirstChildWhichIsA("TouchTransmitter", true)
+            then
+                table.insert(pads, descendant)
             end
         end
         return pads
     end
 
-    local function getClosestPad()
-        local pads = findAllCashPads()
-        local root = getRoot()
-        if #pads == 0 or not root then return nil end
-        local rootPos = root.Position
+    function CashController.findClosestPad()
+        local pads = CashController.findPads()
+        local root = CharacterController.getRoot()
+        if #pads == 0 or not root then
+            return nil
+        end
+        local origin = root.Position
         table.sort(pads, function(a, b)
-            return (a.Position - rootPos).Magnitude < (b.Position - rootPos).Magnitude
+            return (a.Position - origin).Magnitude < (b.Position - origin).Magnitude
         end)
         return pads[1]
     end
 
-    local function collectCash()
-        if collecting then return end
-        collecting = true
-        local char = LocalPlayer.Character
-        local root = getRoot()
-        local hum = getHumanoid()
-        if not char or not root or not hum or hum.Health <= 0 then
-            collecting = false
+    function CashController.collect()
+        if CashController.collecting then
             return
         end
 
-        local pad = getClosestPad()
+        local character = CharacterController.getCharacter()
+        local root = CharacterController.getRoot()
+        if not character or not root or not CharacterController.getHumanoid() then
+            return
+        end
+
+        local pad = CashController.findClosestPad()
         if not pad then
-            notify("Cash", "Kein Pad gefunden")
-            collecting = false
+            notify("Cash", "Kein CollectPad gefunden")
             return
         end
 
-        local oldCFrame = root.CFrame
+        CashController.collecting = true
+        local returnCFrame = root.CFrame
 
-        local savedTransparency = {}
-        for _, p in ipairs(char:GetDescendants()) do
-            if p:IsA("BasePart") then
-                savedTransparency[p] = p.Transparency
-                p.Transparency = 1
-            elseif p:IsA("Decal") or p:IsA("Texture") then
-                savedTransparency[p] = p.Transparency
-                p.Transparency = 1
+        local saved = {}
+        for _, descendant in ipairs(character:GetDescendants()) do
+            if descendant:IsA("BasePart") or descendant:IsA("Decal") or descendant:IsA("Texture") then
+                saved[descendant] = descendant.Transparency
+                descendant.Transparency = 1
             end
         end
 
         root.CFrame = pad.CFrame + Vector3.new(0, 2, 0)
         task.wait(0.4)
 
-        for i = 1, 3 do
-            for _, p in ipairs(char:GetDescendants()) do
-                if p:IsA("BasePart") then
+        for _ = 1, 3 do
+            for _, part in ipairs(character:GetDescendants()) do
+                if part:IsA("BasePart") then
                     pcall(function()
-                        firetouchinterest(p, pad, 0)
-                        firetouchinterest(p, pad, 1)
+                        firetouchinterest(part, pad, 0)
+                        firetouchinterest(part, pad, 1)
                     end)
                 end
             end
@@ -201,228 +429,408 @@ local ok, err = pcall(function()
         local prompt = pad:FindFirstChildOfClass("ProximityPrompt")
             or (pad.Parent and pad.Parent:FindFirstChildOfClass("ProximityPrompt"))
         if prompt then
-            pcall(function() fireproximityprompt(prompt) end)
+            pcall(function()
+                fireproximityprompt(prompt)
+            end)
         end
 
         task.wait(0.3)
-        root.CFrame = oldCFrame
+        root.CFrame = returnCFrame
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
 
-        for obj, t in pairs(savedTransparency) do
-            if obj and obj.Parent then
-                obj.Transparency = t
+        for object, transparency in pairs(saved) do
+            if object and object.Parent then
+                object.Transparency = transparency
             end
         end
 
-        collecting = false
+        CashController.collecting = false
+    end
+
+    local VisualsController = {}
+    VisualsController.snapshot = nil
+    VisualsController.hiddenParts = {}
+
+    function VisualsController.capture()
+        if VisualsController.snapshot then
+            return
+        end
+        VisualsController.snapshot = {
+            Brightness = Services.Lighting.Brightness,
+            ClockTime = Services.Lighting.ClockTime,
+            Ambient = Services.Lighting.Ambient,
+            OutdoorAmbient = Services.Lighting.OutdoorAmbient,
+            GlobalShadows = Services.Lighting.GlobalShadows,
+            FogStart = Services.Lighting.FogStart,
+            FogEnd = Services.Lighting.FogEnd,
+        }
+    end
+
+    function VisualsController.restore()
+        local snapshot = VisualsController.snapshot
+        if not snapshot then
+            return
+        end
+        for key, value in pairs(snapshot) do
+            Services.Lighting[key] = value
+        end
+        VisualsController.snapshot = nil
+    end
+
+    function VisualsController.applyLighting()
+        local fullbright = Settings.visuals.fullbright
+        local noFog = Settings.visuals.noFog
+
+        if not fullbright and not noFog then
+            VisualsController.restore()
+        else
+            VisualsController.capture()
+            if fullbright then
+                Services.Lighting.Brightness = 3
+                Services.Lighting.ClockTime = 14
+                Services.Lighting.Ambient = Color3.fromRGB(185, 185, 185)
+                Services.Lighting.OutdoorAmbient = Color3.fromRGB(185, 185, 185)
+                Services.Lighting.GlobalShadows = false
+            end
+            if noFog then
+                Services.Lighting.FogStart = 100000
+                Services.Lighting.FogEnd = 100000
+            end
+        end
+
+        Camera.FieldOfView = Settings.visuals.cameraFov
+    end
+
+    function VisualsController.setFpsBoost(state)
+        if state then
+            Services.Lighting.GlobalShadows = false
+            Services.Lighting.Brightness = 1
+            for _, descendant in ipairs(workspace:GetDescendants()) do
+                if descendant:IsA("BasePart") and (descendant.Material == Enum.Material.Neon or descendant.Material == Enum.Material.Glass) then
+                    descendant.Material = Enum.Material.SmoothPlastic
+                end
+                if descendant:IsA("ParticleEmitter") or descendant:IsA("Smoke") or descendant:IsA("Fire") or descendant:IsA("Sparkles") then
+                    descendant.Enabled = false
+                    table.insert(VisualsController.hiddenParts, descendant)
+                end
+                if descendant:IsA("Texture") or descendant:IsA("Decal") then
+                    descendant.Transparency = 1
+                    table.insert(VisualsController.hiddenParts, descendant)
+                end
+            end
+            pcall(function()
+                Services.StarterGui:SetCore("SendNotification", {
+                    Title = "Military Hub",
+                    Text = "FPS Boost aktiv",
+                    Duration = 2,
+                })
+            end)
+        else
+            for _, object in ipairs(VisualsController.hiddenParts) do
+                pcall(function()
+                    if object and object.Parent then
+                        if object:IsA("Texture") or object:IsA("Decal") then
+                            object.Transparency = 0
+                        else
+                            object.Enabled = true
+                        end
+                    end
+                end)
+            end
+            VisualsController.hiddenParts = {}
+        end
+    end
+
+    function VisualsController.setRemoveGrass(state)
+        local terrain = workspace:FindFirstChildOfClass("Terrain")
+        if terrain then
+            terrain.Decoration = not state
+        end
+    end
+
+    local ServerController = {}
+
+    function ServerController.getServerPlayers()
+        return #Services.Players:GetPlayers()
+    end
+
+    function ServerController.rejoin()
+        Services.TeleportService:Teleport(game.PlaceId, LocalPlayer)
+    end
+
+    function ServerController.serverHop()
+        pcall(function()
+            Services.TeleportService:Teleport(game.PlaceId, LocalPlayer, {
+                avoidServers = (Services.HttpService and Services.HttpService:JSONDecode(game:HttpGet("https://gamejoin.roblox.com/v1/join-with-place-id", true) ~= nil) and nil) or nil,
+            })
+        end)
+        Services.TeleportService:Teleport(game.PlaceId, LocalPlayer)
+    end
+
+    function ServerController.enableAutoRejoin()
+        addConnection(LocalPlayer:WaitForChild("OnTeleport"):Connect(function(state)
+            if state == Enum.TeleportState.Failed and Settings.misc.autoRejoin then
+                task.wait(2)
+                ServerController.rejoin()
+            end
+        end))
+        Services.GuiService.ErrorMessageChanged:Connect(function(message)
+            if Settings.misc.autoRejoin and message and message ~= "" then
+                task.wait(2)
+                ServerController.rejoin()
+            end
+        end)
+    end
+
+    local SpectateController = {}
+    SpectateController.target = nil
+
+    function SpectateController.start(name)
+        local player = Services.Players:FindFirstChild(name)
+        if not player or not player.Character or not player.Character:FindFirstChild("HumanoidRootPart") then
+            notify("Spectate", "Spieler nicht gefunden")
+            return
+        end
+        SpectateController.target = player
+        UiState.spectating = true
+        local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            Camera.CameraSubject = humanoid
+        end
+        notify("Spectate", "Spectating " .. player.DisplayName)
+    end
+
+    function SpectateController.stop()
+        local humanoid = CharacterController.getHumanoid()
+        if humanoid then
+            Camera.CameraSubject = humanoid
+        end
+        UiState.spectating = false
+        SpectateController.target = nil
+    end
+
+    local ClickTpController = {}
+
+    function ClickTpController.teleport()
+        local root = CharacterController.getRoot()
+        if not root then
+            return
+        end
+        local mouse = Services.UserInputService:GetMouseLocation()
+        local ray = Camera:ViewportPointToRay(mouse.X, mouse.Y)
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { LocalPlayer.Character }
+        local result = workspace:Raycast(ray.Origin, ray.Direction * 1000, params)
+        if result then
+            root.CFrame = CFrame.new(result.Position + Vector3.new(0, 4, 0))
+        end
     end
 
     local function teleportToPlayer(name)
-        local plr = Players:FindFirstChild(name)
-        local root = getRoot()
-        local targetRoot = plr and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+        local target = Services.Players:FindFirstChild(name)
+        local root = CharacterController.getRoot()
+        local targetRoot = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
         if not root or not targetRoot then
-            notify("Teleport", "Spieler nicht gefunden")
+            notify("Teleport", "Spieler nicht erreichbar")
             return
         end
         root.CFrame = targetRoot.CFrame * CFrame.new(0, 0, 3)
     end
 
     local function teleportToCashPad()
-        local root = getRoot()
-        local pad = getClosestPad()
+        local root = CharacterController.getRoot()
+        local pad = CashController.findClosestPad()
         if not root or not pad then
-            notify("Teleport", "Kein Pad gefunden")
+            notify("Teleport", "Kein CollectPad gefunden")
             return
         end
         root.CFrame = pad.CFrame + Vector3.new(0, 3, 0)
-        notify("Teleport", "Zum Cash-Pad teleportiert")
     end
 
-    local function setFullbright(state)
-        if state then
-            if not lightingBackup then
-                lightingBackup = {
-                    Brightness = Lighting.Brightness,
-                    ClockTime = Lighting.ClockTime,
-                    Ambient = Lighting.Ambient,
-                    OutdoorAmbient = Lighting.OutdoorAmbient,
-                    GlobalShadows = Lighting.GlobalShadows,
-                    FogStart = Lighting.FogStart,
-                    FogEnd = Lighting.FogEnd,
-                }
-            end
-            Lighting.Brightness = 3
-            Lighting.ClockTime = 14
-            Lighting.Ambient = Color3.fromRGB(180, 180, 180)
-            Lighting.OutdoorAmbient = Color3.fromRGB(180, 180, 180)
-            Lighting.GlobalShadows = false
-        elseif lightingBackup then
-            Lighting.Brightness = lightingBackup.Brightness
-            Lighting.ClockTime = lightingBackup.ClockTime
-            Lighting.Ambient = lightingBackup.Ambient
-            Lighting.OutdoorAmbient = lightingBackup.OutdoorAmbient
-            Lighting.GlobalShadows = lightingBackup.GlobalShadows
-            Lighting.FogStart = lightingBackup.FogStart
-            Lighting.FogEnd = lightingBackup.FogEnd
-            lightingBackup = nil
-        end
+    local MainTab = Window:CreateTab({ name = "Main" })
+    local EspTab = Window:CreateTab({ name = "ESP" })
+    local AimTab = Window:CreateTab({ name = "Aimbot" })
+    local MovementTab = Window:CreateTab({ name = "Movement" })
+    local TeleportTab = Window:CreateTab({ name = "Teleport" })
+    local CashTab = Window:CreateTab({ name = "Cash" })
+    local VisualsTab = Window:CreateTab({ name = "Visuals" })
+    local ServerTab = Window:CreateTab({ name = "Server" })
+    local MiscTab = Window:CreateTab({ name = "Misc" })
+
+    local function loadRemoteScript(url, label)
+        local success = pcall(function()
+            loadstring(game:HttpGet(url))()
+        end)
+        notify("Military Hub", success and (label .. " geladen") or (label .. " fehlgeschlagen"))
     end
 
-    local function setNoFog(state)
-        if state then
-            if not lightingBackup then
-                lightingBackup = {
-                    Brightness = Lighting.Brightness,
-                    ClockTime = Lighting.ClockTime,
-                    Ambient = Lighting.Ambient,
-                    OutdoorAmbient = Lighting.OutdoorAmbient,
-                    GlobalShadows = Lighting.GlobalShadows,
-                    FogStart = Lighting.FogStart,
-                    FogEnd = Lighting.FogEnd,
-                }
-            else
-                lightingBackup.FogStart = lightingBackup.FogStart or Lighting.FogStart
-                lightingBackup.FogEnd = lightingBackup.FogEnd or Lighting.FogEnd
-            end
-            Lighting.FogStart = 100000
-            Lighting.FogEnd = 100000
-        else
-            Lighting.FogStart = 0
-            Lighting.FogEnd = 100000
-        end
-    end
-
-    Main:CreateButton({
+    MainTab:CreateButton({
         name = "Invisible laden",
         callback = function()
-            pcall(function() loadstring(game:HttpGet("https://gistpad.com/raw/invisible-by-coolstudios"))() end)
-            notify("Military Hub", "Invisible geladen")
+            loadRemoteScript("https://gistpad.com/raw/invisible-by-coolstudios", "Invisible")
         end,
     })
 
-    Main:CreateButton({
+    MainTab:CreateButton({
         name = "Fly2 laden",
         callback = function()
-            pcall(function() loadstring(game:HttpGet("https://gistpad.com/raw/fly2-by-coolstudios"))() end)
-            notify("Military Hub", "Fly2 geladen")
+            loadRemoteScript("https://gistpad.com/raw/fly2-by-coolstudios", "Fly2")
         end,
     })
 
-    Main:CreateButton({
+    MainTab:CreateButton({
         name = "Beides laden",
         callback = function()
-            pcall(function() loadstring(game:HttpGet("https://gistpad.com/raw/invisible-by-coolstudios"))() end)
+            loadRemoteScript("https://gistpad.com/raw/invisible-by-coolstudios", "Invisible")
             task.wait(0.5)
-            pcall(function() loadstring(game:HttpGet("https://gistpad.com/raw/fly2-by-coolstudios"))() end)
-            notify("Military Hub", "Beide geladen")
+            loadRemoteScript("https://gistpad.com/raw/fly2-by-coolstudios", "Fly2")
         end,
     })
 
     EspTab:CreateToggle({
-        name = "ESP",
-        flag = "ESP",
-        callback = function(v) Config.espEnabled = v end,
-    })
-
-    EspTab:CreateToggle({
-        name = "Outline",
-        flag = "EspOutline",
-        value = true,
-        callback = function(v) Config.espOutline = v end,
-    })
-
-    EspTab:CreateToggle({
-        name = "Fill",
-        flag = "EspFill",
-        value = true,
-        callback = function(v) Config.espFill = v end,
+        name = "ESP aktiv",
+        flag = "EspActive",
+        value = Settings.esp.enabled,
+        callback = function(value)
+            Settings.esp.enabled = value
+        end,
     })
 
     EspTab:CreateToggle({
         name = "Name",
         flag = "EspName",
-        value = true,
-        callback = function(v) Config.espNames = v end,
+        value = Settings.esp.showName,
+        callback = function(value)
+            Settings.esp.showName = value
+        end,
     })
 
     EspTab:CreateToggle({
         name = "Health",
         flag = "EspHealth",
-        value = true,
-        callback = function(v) Config.espHealth = v end,
+        value = Settings.esp.showHealth,
+        callback = function(value)
+            Settings.esp.showHealth = value
+        end,
     })
 
     EspTab:CreateToggle({
         name = "Distance",
-        flag = "EspDist",
-        value = true,
-        callback = function(v) Config.espDistance = v end,
+        flag = "EspDistance",
+        value = Settings.esp.showDistance,
+        callback = function(value)
+            Settings.esp.showDistance = value
+        end,
     })
 
     EspTab:CreateToggle({
         name = "Speed",
         flag = "EspSpeed",
-        value = true,
-        callback = function(v) Config.espSpeed = v end,
+        value = Settings.esp.showSpeed,
+        callback = function(value)
+            Settings.esp.showSpeed = value
+        end,
+    })
+
+    EspTab:CreateToggle({
+        name = "Outline",
+        flag = "EspOutline",
+        value = Settings.esp.showOutline,
+        callback = function(value)
+            Settings.esp.showOutline = value
+        end,
+    })
+
+    EspTab:CreateToggle({
+        name = "Fill",
+        flag = "EspFill",
+        value = Settings.esp.showFill,
+        callback = function(value)
+            Settings.esp.showFill = value
+        end,
     })
 
     EspTab:CreateColorPicker({
         name = "Farbe",
         flag = "EspColor",
-        value = Color3.fromRGB(255, 0, 0),
-        callback = function(v) Config.espColor = v end,
+        value = Settings.esp.color,
+        callback = function(value)
+            Settings.esp.color = value
+        end,
     })
 
     EspTab:CreateButton({
         name = "Cash-Pads markieren",
         callback = function()
-            local pads = findAllCashPads()
+            local pads = CashController.findPads()
             for _, pad in ipairs(pads) do
                 pcall(function()
-                    local h = Instance.new("Highlight")
-                    h.FillColor = Color3.fromRGB(0, 255, 100)
-                    h.OutlineColor = Color3.fromRGB(0, 255, 100)
-                    h.FillTransparency = 0.5
-                    h.Adornee = pad
-                    h.Parent = pad
+                    local highlight = Instance.new("Highlight")
+                    highlight.Name = "MilitaryHubPad"
+                    highlight.FillColor = Color3.fromRGB(0, 255, 120)
+                    highlight.OutlineColor = Color3.fromRGB(0, 255, 120)
+                    highlight.FillTransparency = 0.5
+                    highlight.Adornee = pad
+                    highlight.Parent = pad
                 end)
             end
-            notify("Cash", #pads .. " Pads markiert")
+            notify("Cash", string.format("%d Pads markiert", #pads))
         end,
     })
 
     AimTab:CreateToggle({
         name = "Aimbot (Rechtsklick)",
         flag = "Aimbot",
-        callback = function(v) Config.aimbot = v end,
+        value = Settings.aim.enabled,
+        callback = function(value)
+            Settings.aim.enabled = value
+        end,
     })
 
     AimTab:CreateToggle({
         name = "Wall Check",
-        flag = "WallCheck",
-        value = true,
-        callback = function(v) Config.aimWallCheck = v end,
+        flag = "AimWallCheck",
+        value = Settings.aim.wallCheck,
+        callback = function(value)
+            Settings.aim.wallCheck = value
+        end,
     })
 
     AimTab:CreateSlider({
         name = "FOV",
         flag = "AimFov",
-        range = {50, 500},
-        value = 120,
-        callback = function(v) Config.aimFov = v end,
+        range = { 50, 500 },
+        increment = 5,
+        value = Settings.aim.fov,
+        callback = function(value)
+            Settings.aim.fov = value
+        end,
     })
 
-    friendlyDropdown = AimTab:CreateDropdown({
+    AimTab:CreateSlider({
+        name = "Smoothness",
+        flag = "AimSmoothness",
+        range = { 1, 10 },
+        increment = 1,
+        value = Settings.aim.smoothness,
+        callback = function(value)
+            Settings.aim.smoothness = value
+        end,
+    })
+
+    local friendDropdown
+
+    friendDropdown = AimTab:CreateDropdown({
         name = "Friendly",
-        flag = "Friendly",
-        options = getPlayerNames(),
+        flag = "AimFriendly",
+        options = getOtherPlayerNames(),
         multiSelect = true,
         callback = function(selected)
-            friendList = {}
+            Friends = {}
             for _, name in ipairs(selected or {}) do
-                friendList[name] = true
+                Friends[name] = true
             end
         end,
     })
@@ -430,325 +838,438 @@ local ok, err = pcall(function()
     AimTab:CreateButton({
         name = "Friendly Liste aktualisieren",
         callback = function()
-            local names = getPlayerNames()
+            local names = getOtherPlayerNames()
             pcall(function()
-                friendlyDropdown:Refresh(names)
+                friendDropdown:Refresh(names)
             end)
-            notify("Aimbot", #names .. " Spieler geladen")
+            notify("Aimbot", string.format("%d Spieler geladen", #names))
         end,
     })
 
-    MoveTab:CreateSlider({
+    MovementTab:CreateSlider({
         name = "WalkSpeed",
         flag = "WalkSpeed",
-        range = {16, 300},
-        value = 16,
-        callback = function(v)
-            Config.walkSpeed = v
-            local h = getHumanoid()
-            if h then h.WalkSpeed = v end
+        range = { 16, 300 },
+        increment = 1,
+        value = Settings.movement.walkSpeed,
+        callback = function(value)
+            Settings.movement.walkSpeed = value
+            CharacterController.applyMovement()
         end,
     })
 
-    MoveTab:CreateSlider({
+    MovementTab:CreateSlider({
         name = "JumpPower",
         flag = "JumpPower",
-        range = {50, 300},
-        value = 50,
-        callback = function(v)
-            Config.jumpPower = v
-            local h = getHumanoid()
-            if h then h.UseJumpPower = true h.JumpPower = v end
+        range = { 50, 300 },
+        increment = 1,
+        value = Settings.movement.jumpPower,
+        callback = function(value)
+            Settings.movement.jumpPower = value
+            CharacterController.applyMovement()
         end,
     })
 
-    MoveTab:CreateToggle({
-        name = "Noclip",
-        flag = "Noclip",
-        callback = function(v) Config.noclip = v end,
+    MovementTab:CreateToggle({
+        name = "Noclip (Taste N)",
+        flag = "NoclipToggle",
+        value = Settings.movement.noclip,
+        callback = function(value)
+            Settings.movement.noclip = value
+        end,
     })
 
-    MoveTab:CreateToggle({
+    MovementTab:CreateToggle({
         name = "Infinite Jump",
-        flag = "InfJump",
-        callback = function(v) Config.infJump = v end,
+        flag = "InfiniteJump",
+        value = Settings.movement.infiniteJump,
+        callback = function(value)
+            Settings.movement.infiniteJump = value
+        end,
     })
 
-    tpDropdown = TpTab:CreateDropdown({
+    MovementTab:CreateButton({
+        name = "Movement zurücksetzen",
+        callback = function()
+            Settings.movement.walkSpeed = Defaults.movement.walkSpeed
+            Settings.movement.jumpPower = Defaults.movement.jumpPower
+            CharacterController.applyMovement()
+            notify("Movement", "Zurückgesetzt")
+        end,
+    })
+
+    local teleportDropdown
+
+    teleportDropdown = TeleportTab:CreateDropdown({
         name = "Spieler",
-        flag = "TpPlayer",
-        options = getPlayerNames(),
+        flag = "TeleportPlayer",
+        options = getOtherPlayerNames(),
         multiSelect = false,
-        callback = function() end,
+        callback = function(selected)
+            if type(selected) == "table" then
+                UiState.targetPlayer = selected[1]
+            else
+                UiState.targetPlayer = selected
+            end
+        end,
     })
 
-    TpTab:CreateButton({
+    TeleportTab:CreateButton({
         name = "Zu Spieler teleportieren",
         callback = function()
-            local sel = nil
-            pcall(function()
-                sel = tpDropdown:GetValue()
-            end)
-            local name = type(sel) == "table" and sel[1] or sel
-            if not name then
+            if not UiState.targetPlayer then
                 notify("Teleport", "Kein Spieler gewählt")
                 return
             end
-            teleportToPlayer(name)
-            notify("Teleport", "Zu " .. tostring(name) .. " teleportiert")
+            teleportToPlayer(UiState.targetPlayer)
+            notify("Teleport", "Zu " .. UiState.targetPlayer .. " teleportiert")
         end,
     })
 
-    TpTab:CreateButton({
-        name = "Spielerliste aktualisieren",
-        callback = function()
-            local names = getPlayerNames()
-            pcall(function() tpDropdown:Refresh(names) end)
-            notify("Teleport", #names .. " Spieler geladen")
-        end,
-    })
-
-    TpTab:CreateButton({
+    TeleportTab:CreateButton({
         name = "Zum nächsten Cash-Pad",
         callback = function()
             teleportToCashPad()
         end,
     })
 
+    TeleportTab:CreateToggle({
+        name = "Click-TP (Taste T)",
+        flag = "ClickTp",
+        value = Settings.misc.clickTp,
+        callback = function(value)
+            Settings.misc.clickTp = value
+        end,
+    })
+
+    local spectateDropdown
+
+    spectateDropdown = TeleportTab:CreateDropdown({
+        name = "Spectate Spieler",
+        flag = "SpectatePlayer",
+        options = getOtherPlayerNames(),
+        multiSelect = false,
+        callback = function() end,
+    })
+
+    TeleportTab:CreateButton({
+        name = "Spectate starten",
+        callback = function()
+            local name = spectateDropdown and spectateDropdown.GetValue and nil
+            local selected = nil
+            pcall(function()
+                selected = spectateDropdown:GetValue()
+            end)
+            name = type(selected) == "table" and selected[1] or selected
+            if name then
+                SpectateController.start(name)
+            else
+                notify("Spectate", "Kein Spieler gewählt")
+            end
+        end,
+    })
+
+    TeleportTab:CreateButton({
+        name = "Spectate stoppen",
+        callback = function()
+            SpectateController.stop()
+            notify("Spectate", "Gestoppt")
+        end,
+    })
+
     CashTab:CreateToggle({
         name = "Auto Cash",
         flag = "AutoCash",
-        callback = function(v) Config.autoCash = v end,
+        value = Settings.cash.enabled,
+        callback = function(value)
+            Settings.cash.enabled = value
+        end,
     })
 
     CashTab:CreateSlider({
         name = "Cash Delay",
         flag = "CashDelay",
-        range = {0.5, 5},
-        value = 1,
-        callback = function(v) Config.cashDelay = v end,
+        range = { 0.5, 5 },
+        increment = 0.5,
+        value = Settings.cash.delay,
+        callback = function(value)
+            Settings.cash.delay = value
+        end,
     })
 
     CashTab:CreateButton({
         name = "Jetzt sammeln",
         callback = function()
-            task.spawn(collectCash)
+            task.spawn(CashController.collect)
         end,
     })
 
-    MiscTab:CreateToggle({
+    CashTab:CreateButton({
+        name = "Pads zählen",
+        callback = function()
+            notify("Cash", string.format("%d CollectPads gefunden", #CashController.findPads()))
+        end,
+    })
+
+    VisualsTab:CreateToggle({
         name = "Fullbright",
         flag = "Fullbright",
-        callback = function(v)
-            Config.fullbright = v
-            setFullbright(v)
+        value = Settings.visuals.fullbright,
+        callback = function(value)
+            Settings.visuals.fullbright = value
+            VisualsController.applyLighting()
         end,
     })
 
-    MiscTab:CreateToggle({
+    VisualsTab:CreateToggle({
         name = "Nebel entfernen",
         flag = "NoFog",
-        callback = function(v)
-            Config.noFog = v
-            setNoFog(v)
+        value = Settings.visuals.noFog,
+        callback = function(value)
+            Settings.visuals.noFog = value
+            VisualsController.applyLighting()
+        end,
+    })
+
+    VisualsTab:CreateToggle({
+        name = "FPS Boost (Texturen/Partikel aus)",
+        flag = "FpsBoost",
+        value = Settings.visuals.fpsBoost,
+        callback = function(value)
+            Settings.visuals.fpsBoost = value
+            VisualsController.setFpsBoost(value)
+        end,
+    })
+
+    VisualsTab:CreateToggle({
+        name = "Grass entfernen",
+        flag = "RemoveGrass",
+        value = Settings.visuals.removeGrass,
+        callback = function(value)
+            Settings.visuals.removeGrass = value
+            VisualsController.setRemoveGrass(value)
+        end,
+    })
+
+    VisualsTab:CreateSlider({
+        name = "Kamera FOV",
+        flag = "CameraFov",
+        range = { 50, 120 },
+        increment = 1,
+        value = Settings.visuals.cameraFov,
+        callback = function(value)
+            Settings.visuals.cameraFov = value
+            Camera.FieldOfView = value
+        end,
+    })
+
+    ServerTab:CreateToggle({
+        name = "Auto Rejoin (bei Kick/Error)",
+        flag = "AutoRejoin",
+        value = Settings.misc.autoRejoin,
+        callback = function(value)
+            Settings.misc.autoRejoin = value
+            if value then
+                ServerController.enableAutoRejoin()
+            end
+        end,
+    })
+
+    ServerTab:CreateButton({
+        name = "Rejoin",
+        callback = function()
+            ServerController.rejoin()
+        end,
+    })
+
+    ServerTab:CreateButton({
+        name = "Server Hop",
+        callback = function()
+            ServerController.serverHop()
+        end,
+    })
+
+    ServerTab:CreateButton({
+        name = "Spielerzahl anzeigen",
+        callback = function()
+            notify("Server", string.format("%d Spieler im Server", ServerController.getServerPlayers()))
         end,
     })
 
     MiscTab:CreateToggle({
         name = "Anti-AFK",
         flag = "AntiAfk",
-        callback = function(v) Config.antiAfk = v end,
+        value = Settings.misc.antiAfk,
+        callback = function(value)
+            Settings.misc.antiAfk = value
+        end,
     })
 
     MiscTab:CreateToggle({
         name = "Auto Prompt (Plots)",
         flag = "AutoPrompt",
-        callback = function(v) Config.autoPrompt = v end,
-    })
-
-    MiscTab:CreateButton({
-        name = "Rejoin",
-        callback = function()
-            TeleportService:Teleport(game.PlaceId, LocalPlayer)
+        value = Settings.misc.autoPrompt,
+        callback = function(value)
+            Settings.misc.autoPrompt = value
         end,
     })
 
     MiscTab:CreateButton({
         name = "Unload",
         callback = function()
-            running = false
-            for _, o in pairs(espObjects) do
-                pcall(function() o.highlight:Destroy() end)
-                pcall(function() o.billboard:Destroy() end)
+            UiState.running = false
+            EspController.clear()
+            VisualsController.setFpsBoost(false)
+            VisualsController.setRemoveGrass(false)
+            VisualsController.restore()
+            Camera.FieldOfView = UiState.oldFov
+            SpectateController.stop()
+            if FovCircle then
+                pcall(function()
+                    FovCircle:Remove()
+                end)
             end
-            espObjects = {}
-            fovCircle:Remove()
-            Window:Unload()
+            for _, connection in ipairs(Connections) do
+                pcall(function()
+                    connection:Disconnect()
+                end)
+            end
+            Connections = {}
+            pcall(function()
+                Window:Unload()
+            end)
         end,
     })
 
-    UserInputService.JumpRequest:Connect(function()
-        if Config.infJump then
-            local h = getHumanoid()
-            if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end
+    addConnection(Services.UserInputService.JumpRequest, function()
+        if not Settings.movement.infiniteJump then
+            return
+        end
+        local humanoid = CharacterController.getHumanoid()
+        if humanoid then
+            humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
         end
     end)
 
-    LocalPlayer.Idled:Connect(function()
-        if not Config.antiAfk then return end
+    addConnection(Services.UserInputService.InputBegan, function(input, gameProcessed)
+        if gameProcessed then
+            return
+        end
+        if input.KeyCode == Settings.keys.noclip then
+            Settings.movement.noclip = not Settings.movement.noclip
+            notify("Movement", Settings.movement.noclip and "Noclip AN" or "Noclip AUS")
+        elseif input.KeyCode == Settings.keys.clickTp then
+            if Settings.misc.clickTp then
+                ClickTpController.teleport()
+            end
+        end
+    end)
+
+    addConnection(LocalPlayer.Idled, function()
+        if not Settings.misc.antiAfk then
+            return
+        end
         pcall(function()
-            VirtualUser:CaptureController()
-            VirtualUser:ClickButton2(Vector2.new(0, 0))
+            Services.VirtualUser:CaptureController()
+            Services.VirtualUser:ClickButton2(Vector2.new(0, 0))
         end)
     end)
 
-    local function createEsp(plr)
-        if espObjects[plr] then return end
-        local c = plr.Character
-        local head = c and c:FindFirstChild("Head")
-        if not head then return end
+    addConnection(LocalPlayer.CharacterAdded, function()
+        task.wait(0.5)
+        CharacterController.applyMovement()
+        VisualsController.applyLighting()
+    end)
 
-        local highlight = Instance.new("Highlight")
-        highlight.FillTransparency = Config.espFill and 0.6 or 1
-        highlight.OutlineTransparency = Config.espOutline and 0 or 1
-        highlight.FillColor = Config.espColor
-        highlight.OutlineColor = Config.espColor
-        highlight.Parent = c
+    addConnection(LocalPlayer.CharacterRemoving, function()
+        for player in pairs(EspController.objects) do
+            EspController.remove(player)
+        end
+    end)
 
-        local billboard = Instance.new("BillboardGui")
-        billboard.Size = UDim2.new(0, 150, 0, 70)
-        billboard.StudsOffset = Vector3.new(0, 3, 0)
-        billboard.AlwaysOnTop = true
-        billboard.Parent = head
+    addConnection(Services.Players.PlayerRemoving, function(player)
+        EspController.remove(player)
+    end)
 
-        local text = Instance.new("TextLabel")
-        text.Size = UDim2.new(1, 0, 1, 0)
-        text.BackgroundTransparency = 1
-        text.TextColor3 = Color3.new(1, 1, 1)
-        text.TextStrokeTransparency = 0.3
-        text.Font = Enum.Font.SourceSansBold
-        text.TextSize = 14
-        text.Text = ""
-        text.Parent = billboard
+    local FovCircle = nil
 
-        espObjects[plr] = {highlight = highlight, billboard = billboard, text = text, char = c}
-    end
+    pcall(function()
+        FovCircle = Drawing.new("Circle")
+        FovCircle.Thickness = 1
+        FovCircle.NumSides = 64
+        FovCircle.Filled = false
+        FovCircle.Color = Color3.fromRGB(255, 255, 255)
+        FovCircle.Transparency = 0.7
+        FovCircle.Visible = false
+    end)
 
-    local fovCircle = Drawing.new("Circle")
-    fovCircle.Visible = false
-    fovCircle.Thickness = 1
-    fovCircle.NumSides = 64
-    fovCircle.Filled = false
-    fovCircle.Color = Color3.fromRGB(255, 255, 255)
-    fovCircle.Transparency = 0.7
+    local lastCashTick = 0
+    local lastPromptTick = 0
 
-    local lastCash = 0
-    local lastPrompt = 0
+    addConnection(Services.RunService.RenderStepped, function()
+        if not UiState.running then
+            return
+        end
 
-    RunService.RenderStepped:Connect(function()
-        if not running then return end
+        local character = CharacterController.getCharacter()
 
-        if Config.noclip then
-            local c = LocalPlayer.Character
-            if c then
-                for _, p in ipairs(c:GetDescendants()) do
-                    if p:IsA("BasePart") then p.CanCollide = false end
+        if Settings.movement.noclip and character then
+            for _, part in ipairs(character:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    part.CanCollide = false
                 end
             end
         end
 
-        if Config.espEnabled then
-            local root = getRoot()
-            for _, plr in ipairs(Players:GetPlayers()) do
-                if plr ~= LocalPlayer and plr.Character then
-                    local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
-                    local hum = plr.Character:FindFirstChildOfClass("Humanoid")
-                    local head = plr.Character:FindFirstChild("Head")
-                    if hrp and hum and head and hum.Health > 0 then
-                        local o = espObjects[plr]
-                        if not o or o.char ~= plr.Character then
-                            if o then
-                                pcall(function() o.highlight:Destroy() end)
-                                pcall(function() o.billboard:Destroy() end)
-                                espObjects[plr] = nil
-                            end
-                            createEsp(plr)
-                            o = espObjects[plr]
-                        end
-                        if o and o.text then
-                            local lines = {}
-                            local friend = isFriend(plr)
-                            if Config.espNames then
-                                table.insert(lines, plr.DisplayName .. (friend and " [F]" or ""))
-                            end
-                            if Config.espHealth then table.insert(lines, "HP: " .. math.floor(hum.Health)) end
-                            if Config.espDistance and root then
-                                table.insert(lines, math.floor((hrp.Position - root.Position).Magnitude) .. "m")
-                            end
-                            if Config.espSpeed then
-                                table.insert(lines, math.floor(hrp.AssemblyLinearVelocity.Magnitude) .. " spd")
-                            end
-                            o.text.Text = table.concat(lines, "\n")
-                            if o.highlight then
-                                o.highlight.FillColor = friend and Color3.fromRGB(0, 255, 0) or Config.espColor
-                                o.highlight.OutlineColor = friend and Color3.fromRGB(0, 255, 0) or Config.espColor
-                                o.highlight.FillTransparency = Config.espFill and 0.6 or 1
-                                o.highlight.OutlineTransparency = Config.espOutline and 0 or 1
-                            end
-                        end
-                    else
-                        local o = espObjects[plr]
-                        if o then
-                            pcall(function() o.highlight:Destroy() end)
-                            pcall(function() o.billboard:Destroy() end)
-                            espObjects[plr] = nil
-                        end
-                    end
-                end
-            end
-        else
-            for plr, o in pairs(espObjects) do
-                pcall(function() o.highlight:Destroy() end)
-                pcall(function() o.billboard:Destroy() end)
-                espObjects[plr] = nil
+        EspController.update()
+
+        if FovCircle then
+            FovCircle.Visible = Settings.aim.enabled
+            if Settings.aim.enabled then
+                local mouse = Services.UserInputService:GetMouseLocation()
+                FovCircle.Position = Vector2.new(mouse.X, mouse.Y)
+                FovCircle.Radius = Settings.aim.fov
             end
         end
 
-        fovCircle.Visible = Config.aimbot
-        if Config.aimbot then
-            local mouse = UserInputService:GetMouseLocation()
-            fovCircle.Position = mouse
-            fovCircle.Radius = Config.aimFov
-        end
-
-        local aiming = Config.aimbot and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
-        if aiming then
-            local target = getTargetInFov()
-            if target and target.Character then
-                local head = target.Character:FindFirstChild("Head")
-                if head then
-                    Camera.CFrame = CFrame.new(Camera.CFrame.Position, head.Position)
-                end
+        if Settings.aim.enabled and AimController.isHoldingAim() then
+            local target = AimController.findTarget()
+            if target then
+                AimController.focus(target)
             end
         end
 
-        if Config.autoCash and not collecting and os.clock() - lastCash >= Config.cashDelay then
-            lastCash = os.clock()
-            task.spawn(collectCash)
+        if UiState.spectating and SpectateController.target then
+            local targetHumanoid = SpectateController.target.Character
+                and SpectateController.target.Character:FindFirstChildOfClass("Humanoid")
+            if targetHumanoid then
+                Camera.CameraSubject = targetHumanoid
+            else
+                SpectateController.stop()
+            end
         end
 
-        if Config.autoPrompt and os.clock() - lastPrompt >= 0.5 then
-            lastPrompt = os.clock()
+        local now = os.clock()
+
+        if Settings.cash.enabled and not CashController.collecting and now - lastCashTick >= Settings.cash.delay then
+            lastCashTick = now
+            task.spawn(CashController.collect)
+        end
+
+        if Settings.misc.autoPrompt and now - lastPromptTick >= 0.5 then
+            lastPromptTick = now
             local plots = workspace:FindFirstChild("Plots")
-            if plots then
-                local root = getRoot()
-                if root then
-                    for _, d in ipairs(plots:GetDescendants()) do
-                        if d:IsA("ProximityPrompt") and d.Enabled then
-                            local part = d.Parent
-                            if part and part:IsA("BasePart") and (part.Position - root.Position).Magnitude <= d.MaxActivationDistance then
-                                pcall(function() fireproximityprompt(d) end)
-                            end
+            local root = CharacterController.getRoot()
+            if plots and root and character then
+                for _, descendant in ipairs(plots:GetDescendants()) do
+                    if descendant:IsA("ProximityPrompt") and descendant.Enabled then
+                        local anchor = descendant.Parent
+                        if anchor and anchor:IsA("BasePart")
+                            and (anchor.Position - root.Position).Magnitude <= descendant.MaxActivationDistance
+                        then
+                            pcall(function()
+                                fireproximityprompt(descendant)
+                            end)
                         end
                     end
                 end
