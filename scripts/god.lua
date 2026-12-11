@@ -15,7 +15,6 @@ local ok, err = pcall(function()
     until Players.LocalPlayer
 
     local LocalPlayer = Players.LocalPlayer
-    local Camera = workspace.CurrentCamera
 
     local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
 
@@ -35,6 +34,7 @@ local ok, err = pcall(function()
     local Main = Window:CreateTab({ name = "Main" })
     local ClickTab = Window:CreateTab({ name = "Click" })
     local RebirthTab = Window:CreateTab({ name = "Rebirth" })
+    local AttackTab = Window:CreateTab({ name = "Attack" })
     local MoveTab = Window:CreateTab({ name = "Movement" })
     local MiscTab = Window:CreateTab({ name = "Misc" })
 
@@ -43,6 +43,9 @@ local ok, err = pcall(function()
         clickDelay = 0.1,
         autoRebirth = false,
         rebirthDelay = 1,
+        autoAttack = false,
+        attackDelay = 0.15,
+        attackSkills = { "E", "R", "M1" },
         walkSpeed = 16,
         jumpPower = 50,
         noclip = false,
@@ -53,16 +56,13 @@ local ok, err = pcall(function()
     local running = true
     local lastClick = 0
     local lastRebirth = 0
+    local lastAttack = 0
+    local attackIndex = 1
 
     local function notify(t, c)
         pcall(function()
             Window:Notify({ title = t, content = c, duration = 3 })
         end)
-    end
-
-    local function getRoot()
-        local c = LocalPlayer.Character
-        return c and c:FindFirstChild("HumanoidRootPart")
     end
 
     local function getHumanoid()
@@ -92,6 +92,20 @@ local ok, err = pcall(function()
                 end
             end)
         end
+    end
+
+    local function fireAttack()
+        local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+        local skill = remotes and remotes:FindFirstChild("UseSkill")
+        if not skill or not skill:IsA("RemoteEvent") then
+            return
+        end
+        local key = Config.attackSkills[attackIndex]
+        attackIndex = attackIndex % #Config.attackSkills + 1
+        local look = workspace.CurrentCamera.CFrame.LookVector
+        pcall(function()
+            skill:FireServer(key, look.X, look.Z)
+        end)
     end
 
     Main:CreateButton({
@@ -139,7 +153,7 @@ local ok, err = pcall(function()
     ClickTab:CreateSlider({
         name = "Click Delay",
         flag = "ClickDelay",
-        range = {0.05, 1},
+        range = { 0.05, 1 },
         increment = 0.05,
         value = 0.1,
         callback = function(v)
@@ -166,7 +180,7 @@ local ok, err = pcall(function()
     RebirthTab:CreateSlider({
         name = "Rebirth Delay",
         flag = "RebirthDelay",
-        range = {0.5, 5},
+        range = { 0.5, 5 },
         increment = 0.5,
         value = 1,
         callback = function(v)
@@ -182,10 +196,37 @@ local ok, err = pcall(function()
         end,
     })
 
+    AttackTab:CreateToggle({
+        name = "Auto Attack (E / R / M1)",
+        flag = "AutoAttack",
+        callback = function(v)
+            Config.autoAttack = v
+        end,
+    })
+
+    AttackTab:CreateSlider({
+        name = "Attack Delay",
+        flag = "AttackDelay",
+        range = { 0.05, 1 },
+        increment = 0.05,
+        value = 0.15,
+        callback = function(v)
+            Config.attackDelay = v
+        end,
+    })
+
+    AttackTab:CreateButton({
+        name = "Einmal angreifen",
+        callback = function()
+            fireAttack()
+            notify("Attack", "gesendet")
+        end,
+    })
+
     MoveTab:CreateSlider({
         name = "WalkSpeed",
         flag = "WalkSpeed",
-        range = {16, 300},
+        range = { 16, 300 },
         value = 16,
         callback = function(v)
             Config.walkSpeed = v
@@ -199,7 +240,7 @@ local ok, err = pcall(function()
     MoveTab:CreateSlider({
         name = "JumpPower",
         flag = "JumpPower",
-        range = {50, 300},
+        range = { 50, 300 },
         value = 50,
         callback = function(v)
             Config.jumpPower = v
@@ -294,6 +335,11 @@ local ok, err = pcall(function()
         if Config.autoRebirth and now - lastRebirth >= Config.rebirthDelay then
             lastRebirth = now
             fireRebirth()
+        end
+
+        if Config.autoAttack and now - lastAttack >= Config.attackDelay then
+            lastAttack = now
+            fireAttack()
         end
     end)
 
