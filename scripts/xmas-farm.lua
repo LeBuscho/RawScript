@@ -12,7 +12,49 @@ end
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local PathfindingService = game:GetService("PathfindingService")
+local VirtualUser = game:GetService("VirtualUser")
+local CoreGui = game:GetService("CoreGui")
 local LocalPlayer = Players.LocalPlayer
+
+local function destroyNetworkPause()
+    pcall(function()
+        local np = CoreGui.RobloxGui["CoreScripts/NetworkPause"]
+        if np then
+            np:Destroy()
+        end
+    end)
+end
+
+destroyNetworkPause()
+
+task.spawn(function()
+    while true do
+        task.wait(2)
+        destroyNetworkPause()
+    end
+end)
+
+LocalPlayer.Idled:Connect(function()
+    pcall(function()
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new())
+    end)
+    destroyNetworkPause()
+end)
+
+task.spawn(function()
+    while true do
+        task.wait(45)
+        pcall(function()
+            local char = LocalPlayer.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if hum and not hum.SeatPart then
+                hum.Jump = true
+            end
+        end)
+        destroyNetworkPause()
+    end
+end)
 
 local Window = Rayfield:CreateWindow({
     Name = "Xmas Farm",
@@ -30,12 +72,14 @@ local collecting = false
 local paused = false
 local selectedPlayer = "Niemand"
 local waitTime = 10
-local cookieWait = 0.4
+local cookieWait = 0.25
 local height = 300
 local flySpeed = 500
 local searchStep = 120
 local searchMax = 900
 local detourLen = 55
+local tpOffset = 5
+local tpSettle = 0.1
 
 local function notify(t, c)
     pcall(function() Rayfield:Notify({Title = t, Content = tostring(c), Duration = 3}) end)
@@ -150,6 +194,33 @@ local function requestStream(pos)
             LocalPlayer:RequestStreamAroundAsync(pos)
         end
     end)
+end
+
+local function tpTo(part, targetPos, active)
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    requestStream(targetPos)
+    task.wait(tpSettle)
+    if active and not active() then return false end
+    pcall(function()
+        part:SetNetworkOwner(LocalPlayer)
+    end)
+    pcall(function()
+        part.AssemblyLinearVelocity = Vector3.zero
+        part.AssemblyAngularVelocity = Vector3.zero
+    end)
+    local cf = CFrame.new(Vector3.new(targetPos.X, targetPos.Y + tpOffset, targetPos.Z))
+    local done = pcall(function()
+        part.CFrame = cf
+        if root then
+            root.CFrame = cf + Vector3.new(0, 2, 0)
+        end
+    end)
+    task.wait(0.05)
+    pcall(function()
+        part.AssemblyLinearVelocity = Vector3.zero
+    end)
+    return done
 end
 
 local function rayParams(part)
@@ -382,9 +453,8 @@ local function runSweep(opts)
         local target = list[1]
         if target then
             searchFails = 0
-            requestStream(target.part.Position)
             notify(opts.label, target.obj.Name .. " (" .. math.floor(target.dist) .. "m) offen " .. #list)
-            flyTo(part, target.part.Position, opts.isActive)
+            opts.move(part, target.part.Position, opts.isActive)
             local t0 = os.clock()
             while opts.isActive() and not paused and os.clock() - t0 < opts.settle() do
                 task.wait(0.05)
@@ -404,9 +474,8 @@ local function runSweep(opts)
             if pt then
                 searchFails += 1
                 notify(opts.label, "suche Gelaende " .. searchFails)
-                requestStream(pt)
-                flyTo(part, pt, opts.isActive)
-                task.wait(0.35)
+                opts.move(part, pt, opts.isActive)
+                task.wait(0.2)
             else
                 searchFails += 1
             end
@@ -440,6 +509,7 @@ local function startCookies()
             label = "Keks",
             getFolder = findCookieFolder,
             key = cookieKey,
+            move = tpTo,
             settle = function() return cookieWait end,
             retryLimit = 3,
             loop = false,
@@ -461,6 +531,7 @@ local function startFarm()
             label = "Schnee",
             getFolder = findSnowmanFolder,
             key = snowKey,
+            move = flyTo,
             settle = function() return waitTime end,
             retryLimit = 2,
             loop = true,
@@ -471,7 +542,7 @@ local function startFarm()
     end)
 end
 
-Tab:CreateParagraph({Title = "Xmas Farm", Content = "Einsteigen, dann Schnee Farm oder Kekse sammeln an. Weicht Haengern per Raycast und Pathfinding aus."})
+Tab:CreateParagraph({Title = "Xmas Farm", Content = "Einsteigen. Kekse per TP, Schnee per Flug. Anti-AFK und Network-Pause-Killer laufen automatisch."})
 
 Tab:CreateSlider({
     Name = "Wartezeit Schnee",
@@ -483,10 +554,26 @@ Tab:CreateSlider({
 
 Tab:CreateSlider({
     Name = "Wartezeit Keks",
-    Range = {0.05, 3},
+    Range = {0.05, 2},
     Increment = 0.05,
-    CurrentValue = 0.4,
+    CurrentValue = 0.25,
     Callback = function(v) cookieWait = v end
+})
+
+Tab:CreateSlider({
+    Name = "TP Versatz",
+    Range = {0, 20},
+    Increment = 1,
+    CurrentValue = 5,
+    Callback = function(v) tpOffset = v end
+})
+
+Tab:CreateSlider({
+    Name = "TP Pause",
+    Range = {0.02, 0.6},
+    Increment = 0.02,
+    CurrentValue = 0.1,
+    Callback = function(v) tpSettle = v end
 })
 
 Tab:CreateSlider({
@@ -677,5 +764,5 @@ Tab:CreateButton({
     end
 })
 
-notify("Xmas Farm", "geladen - Status druecken")
+notify("Xmas Farm", "geladen")
 print("Xmas Farm geladen")
