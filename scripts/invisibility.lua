@@ -1,487 +1,507 @@
-game:IsLoaded()
-task.wait()
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
+local UIS = game:GetService("UserInputService")
 local LocalPlayer = Players.LocalPlayer
-local loadedModule = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
-local window = loadedModule:CreateWindow({
-	LoadingTitle = "Invisibility",
+
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+
+local Window = Rayfield:CreateWindow({
 	Name = "Invisibility",
-	KeySystem = false,
+	LoadingTitle = "Invisibility",
 	LoadingSubtitle = "by GeileMeilen",
 	Theme = "Amethyst",
+	KeySystem = false,
 	ConfigurationSaving = {
 		Enabled = false,
 	},
 })
-local mainTab = window:CreateTab("Main")
-local espTab = window:CreateTab("Esp")
 
-local MARKER_NAME = "InvisUserMarker"
+local Tab = Window:CreateTab("Main")
 
-local espEnabled = false
-local espConn = nil
-local espAlive = false
-local espHighlights = {}
+_G.InvisibilityEnabled = false
+_G.InvisibilityClone = nil
 
-local invisEnabled = false
-local invisClone = nil
-local invisConn = nil
-local moveConn = nil
-local jumpConn = nil
-local currentTool = nil
-local cloneToolWeld = nil
-local animTracks = {}
-local savedParts = {}
-local storedWalkSpeed = 16
-local storedJumpPower = 50
+local HIDE_OFFSET = CFrame.new(0, -80, 0)
 
-local function removeHighlight(model)
-	local h = espHighlights[model]
-	if h then
-		h:Destroy()
-		espHighlights[model] = nil
-	end
+local ANIM_IDS = {
+	idle = "rbxassetid://507766666",
+	walk = "rbxassetid://507777826",
+	jump = "rbxassetid://507765000",
+	fall = "rbxassetid://507767968",
+}
+
+local state = nil
+local busy = false
+local Toggle
+
+local function loadTrack(animator, id, looped)
+	local anim = Instance.new("Animation")
+	anim.AnimationId = id
+	local track = animator:LoadAnimation(anim)
+	track.Priority = Enum.AnimationPriority.Action
+	track.Looped = looped
+	return track
 end
 
-local function addHighlight(model, color)
-	if espHighlights[model] then
-		espHighlights[model].FillColor = color
-		return
+local function attachTool(tool)
+	if not state or not state.clone.Parent then return end
+	local handle = tool:FindFirstChild("Handle")
+	local hand = state.clone:FindFirstChild("RightHand") or state.clone:FindFirstChild("Right Arm")
+	if not handle or not hand then return end
+
+	for _, obj in ipairs(handle:GetChildren()) do
+		if obj:IsA("Weld") or obj:IsA("WeldConstraint") then
+			obj:Destroy()
+		end
 	end
-	local h = Instance.new("Highlight")
-	h.Name = "InvisESP"
-	h.Adornee = model
-	h.FillColor = color
-	h.OutlineColor = Color3.new(1, 1, 1)
-	h.FillTransparency = 0.6
-	h.OutlineTransparency = 0
-	h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-	h.Parent = model
-	espHighlights[model] = h
+	tool.Parent = state.clone
+
+	local weld = Instance.new("Weld")
+	weld.Name = "CloneToolWeld"
+	weld.Part0 = hand
+	weld.Part1 = handle
+	weld.C0 = CFrame.new(0, -1, 0)
+	weld.Parent = handle
+	state.tool = tool
 end
 
-local function addNameLabel(model, text, color)
-	local old = model:FindFirstChild("InvisESPName")
-	if old then
-		local lbl = old:FindFirstChildOfClass("TextLabel")
-		if lbl then
-			lbl.Text = text
-			lbl.TextColor3 = color
-		end
-		return
+local function releaseTool(char)
+	local tool = state and state.tool
+	if not tool then return end
+	local handle = tool:FindFirstChild("Handle")
+	if handle then
+		local weld = handle:FindFirstChild("CloneToolWeld")
+		if weld then weld:Destroy() end
 	end
-	local head = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")
-	if not head then
-		return
+	if char and char.Parent and tool.Parent then
+		tool.Parent = char
 	end
-	local bb = Instance.new("BillboardGui")
-	bb.Name = "InvisESPName"
-	bb.Adornee = head
-	bb.Size = UDim2.new(0, 220, 0, 40)
-	bb.StudsOffset = Vector3.new(0, 3, 0)
-	bb.AlwaysOnTop = true
-	bb.MaxDistance = 5000
-	local label = Instance.new("TextLabel")
-	label.Size = UDim2.new(1, 0, 1, 0)
-	label.BackgroundTransparency = 1
-	label.Text = text
-	label.TextColor3 = color
-	label.TextStrokeTransparency = 0
-	label.TextStrokeColor3 = Color3.new(0, 0, 0)
-	label.TextSize = 16
-	label.Font = Enum.Font.SourceSansBold
-	label.Parent = bb
-	bb.Parent = model
+	state.tool = nil
 end
 
-local function hasMarker(character)
-	return character:FindFirstChild(MARKER_NAME, true) ~= nil or character:GetAttribute("InvisActive") == true
-end
+local function cleanup(restoreCharacter)
+	local s = state
+	if not s then return end
+	state = nil
 
-local function isClone(model)
-	if not model:IsA("Model") then return false end
-	if Players:GetPlayerFromCharacter(model) then return false end
-	if model == invisClone then return false end
-	return model:FindFirstChildOfClass("Humanoid") ~= nil and model:FindFirstChild("HumanoidRootPart") ~= nil
-end
+	for _, c in ipairs(s.connections) do
+		c:Disconnect()
+	end
 
-local function startEsp()
-	espAlive = true
-	espConn = RunService.RenderStepped:Connect(function()
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr ~= LocalPlayer and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
-				if hasMarker(plr.Character) then
-					addHighlight(plr.Character, Color3.fromRGB(0, 255, 130))
-					addNameLabel(plr.Character, plr.Name .. " (INVIS)", Color3.fromRGB(0, 255, 130))
-				else
-					addHighlight(plr.Character, Color3.fromRGB(0, 170, 255))
-					addNameLabel(plr.Character, plr.Name, Color3.new(1, 1, 1))
-				end
-			end
-		end
-		for _, model in ipairs(workspace:GetChildren()) do
-			if isClone(model) then
-				addHighlight(model, Color3.fromRGB(255, 0, 0))
-				addNameLabel(model, model.Name .. " (CLONE)", Color3.fromRGB(255, 80, 80))
-			end
-		end
-	end)
-	task.spawn(function()
-		while espAlive do
-			task.wait(2)
-			for model, h in pairs(espHighlights) do
-				if not model.Parent or not model:IsDescendantOf(workspace) then
-					h:Destroy()
-					espHighlights[model] = nil
-				end
-			end
-		end
-	end)
-end
+	local char, hum, root = s.char, s.hum, s.root
+	local cloneRoot = s.clone and s.clone:FindFirstChild("HumanoidRootPart")
+	local target = cloneRoot and cloneRoot.CFrame
 
-local function stopEsp()
-	espAlive = false
-	if espConn then
-		espConn:Disconnect()
-		espConn = nil
-	end
-	for model in pairs(espHighlights) do
-		removeHighlight(model)
-	end
-	for _, model in ipairs(workspace:GetChildren()) do
-		if model:IsA("Model") then
-			local bb = model:FindFirstChild("InvisESPName")
-			if bb then
-				bb:Destroy()
-			end
-		end
-	end
-end
+	state = s
+	releaseTool(char)
+	state = nil
 
-local function setupAnims(clone)
-	local humanoid = clone:FindFirstChildOfClass("Humanoid")
-	local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
-	if not animator then return end
-	local r15 = clone:FindFirstChild("UpperTorso") ~= nil
-	local ids
-	if r15 then
-		ids = {idle = 507766666, walk = 507777826}
-	else
-		ids = {idle = 180435571, walk = 180426354}
+	for _, track in pairs(s.tracks) do
+		track:Stop(0)
 	end
-	animTracks = {}
-	for name, id in pairs(ids) do
-		local anim = Instance.new("Animation")
-		anim.AnimationId = "rbxassetid://" .. id
-		local track = animator:LoadAnimation(anim)
-		track.Priority = Enum.AnimationPriority.Action
-		track.Looped = true
-		animTracks[name] = track
-	end
-end
 
-local function playAnim(state)
-	local walk = animTracks.walk
-	local idle = animTracks.idle
-	if not walk or not idle then return end
-	if state == "walk" then
-		if not walk.IsPlaying then
-			idle:Stop(0.2)
-			walk:Play(0.2)
-		end
-	else
-		if not idle.IsPlaying then
-			walk:Stop(0.2)
-			idle:Play(0.2)
-		end
-	end
-end
+	_G.InvisibilityEnabled = false
+	_G.InvisibilityClone = nil
+	if s.clone then s.clone:Destroy() end
 
-local function deactivateInvisibility()
-	local character = LocalPlayer.Character
-	if not character then return end
-	local root = character:FindFirstChild("HumanoidRootPart")
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	local clone = invisClone
-	local dest = nil
-	if clone then
-		local cloneRoot = clone:FindFirstChild("HumanoidRootPart")
-		if cloneRoot then
-			dest = cloneRoot.CFrame
-		end
-	end
-	if moveConn then
-		moveConn:Disconnect()
-		moveConn = nil
-	end
-	if jumpConn then
-		jumpConn:Disconnect()
-		jumpConn = nil
-	end
-	if invisConn then
-		invisConn:Disconnect()
-		invisConn = nil
-	end
-	if cloneToolWeld then
-		cloneToolWeld:Destroy()
-		cloneToolWeld = nil
-	end
-	if currentTool and currentTool.Parent ~= character then
-		currentTool.Parent = character
-	end
-	currentTool = nil
-	animTracks = {}
-	local marker = character:FindFirstChild(MARKER_NAME, true)
-	if marker then
-		marker:Destroy()
-	end
-	character:SetAttribute("InvisActive", nil)
-	if clone then
-		clone:Destroy()
-	end
-	invisClone = nil
-	invisEnabled = false
-	for part, props in pairs(savedParts) do
-		if part and part.Parent then
-			part.Transparency = props.Transparency
-			if props.CanCollide ~= nil then
-				part.CanCollide = props.CanCollide
-			end
-		end
-	end
-	savedParts = {}
-	if root then
+	if restoreCharacter and char and char.Parent and hum and hum.Parent and root and root.Parent then
 		root.Anchored = false
-		root.CFrame = dest or root.CFrame
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
-	end
-	if humanoid then
-		humanoid.PlatformStand = false
-		humanoid.Sit = false
-		humanoid.WalkSpeed = storedWalkSpeed
-		humanoid.JumpPower = storedJumpPower
-		humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-		workspace.CurrentCamera.CameraSubject = humanoid
-	end
-end
+		if target then root.CFrame = target end
 
-local function activateInvisibility()
-	local character = LocalPlayer.Character
-	if not character then return end
-	local root = character:FindFirstChild("HumanoidRootPart")
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	if not root or not humanoid then return end
-	storedWalkSpeed = humanoid.WalkSpeed
-	storedJumpPower = humanoid.JumpPower
-	local originalCFrame = root.CFrame
-	savedParts = {}
-	for _, desc in ipairs(character:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			savedParts[desc] = {Transparency = desc.Transparency, CanCollide = desc.CanCollide}
-		elseif desc:IsA("Decal") then
-			savedParts[desc] = {Transparency = desc.Transparency}
-		end
-	end
-	character.Archivable = true
-	local clone = character:Clone()
-	character.Archivable = false
-	clone.Name = LocalPlayer.Name
-	for _, desc in ipairs(clone:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			desc.Transparency = 0.5
-			desc.CanCollide = true
-			desc.Anchored = false
-		end
-	end
-	local cloneMarker = clone:FindFirstChild(MARKER_NAME, true)
-	if cloneMarker then
-		cloneMarker:Destroy()
-	end
-	clone.Parent = workspace
-	local cloneRoot = clone:FindFirstChild("HumanoidRootPart")
-	local cloneHumanoid = clone:FindFirstChildOfClass("Humanoid")
-	cloneRoot.CFrame = originalCFrame
-	cloneRoot.AssemblyLinearVelocity = Vector3.zero
-	cloneHumanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-	cloneHumanoid.WalkSpeed = storedWalkSpeed
-	cloneHumanoid.JumpPower = storedJumpPower
-	cloneHumanoid.UseJumpPower = true
-	workspace.CurrentCamera.CameraSubject = cloneHumanoid
-	setupAnims(clone)
-	invisClone = clone
-	invisEnabled = true
-	for _, desc in ipairs(character:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			desc.Transparency = 1
-			desc.CanCollide = false
-		elseif desc:IsA("Decal") then
-			desc.Transparency = 1
-		end
-	end
-	root.CFrame = originalCFrame * CFrame.new(0, -80, 0)
-	root.AssemblyLinearVelocity = Vector3.zero
-	root.AssemblyAngularVelocity = Vector3.zero
-	root.Anchored = true
-	humanoid.PlatformStand = true
-	humanoid.WalkSpeed = 0
-	humanoid.JumpPower = 0
-	local marker = Instance.new("Part")
-	marker.Name = MARKER_NAME
-	marker.Size = Vector3.new(0.2, 0.2, 0.2)
-	marker.Transparency = 1
-	marker.CanCollide = false
-	marker.CanQuery = false
-	marker.CanTouch = false
-	marker.Massless = true
-	marker.Anchored = true
-	marker.Parent = root
-	marker.CFrame = root.CFrame
-	character:SetAttribute("InvisActive", true)
-	currentTool = character:FindFirstChildOfClass("Tool")
-	if currentTool then
-		local handle = currentTool:FindFirstChild("Handle")
-		if handle then
-			currentTool.Parent = clone
-			for _, obj in ipairs(handle:GetChildren()) do
-				if obj:IsA("Weld") then
-					obj:Destroy()
+		for inst, props in pairs(s.saved) do
+			if inst.Parent then
+				for name, value in pairs(props) do
+					inst[name] = value
 				end
 			end
-			local rightHand = clone:FindFirstChild("RightHand") or clone:FindFirstChild("Right Arm")
-			if rightHand then
-				cloneToolWeld = Instance.new("Weld")
-				cloneToolWeld.Name = "CloneToolWeld"
-				cloneToolWeld.Part0 = rightHand
-				cloneToolWeld.Part1 = handle
-				cloneToolWeld.C0 = CFrame.new(0, -1, 0)
-				cloneToolWeld.Parent = handle
-			end
 		end
+
+		hum.PlatformStand = false
+		hum.Sit = false
+		hum.WalkSpeed = s.walkSpeed
+		hum.JumpPower = s.jumpPower
+		hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+		hum.HipHeight = s.hipHeight
+		task.delay(0.05, function()
+			if hum.Parent then hum.HipHeight = s.hipHeight end
+		end)
+		task.delay(0.2, function()
+			if hum.Parent then hum.HipHeight = s.hipHeight end
+		end)
+
+		workspace.CurrentCamera.CameraSubject = hum
 	end
-	moveConn = RunService.RenderStepped:Connect(function()
-		local c = invisClone
-		if not c or not c.Parent then return end
-		local hum = c:FindFirstChildOfClass("Humanoid")
-		if not hum then return end
-		local cam = workspace.CurrentCamera
-		local dir = Vector3.zero
-		if UserInputService:IsKeyDown(Enum.KeyCode.W) then
-			dir = dir + cam.CFrame.LookVector
-		end
-		if UserInputService:IsKeyDown(Enum.KeyCode.S) then
-			dir = dir - cam.CFrame.LookVector
-		end
-		if UserInputService:IsKeyDown(Enum.KeyCode.A) then
-			dir = dir - cam.CFrame.RightVector
-		end
-		if UserInputService:IsKeyDown(Enum.KeyCode.D) then
-			dir = dir + cam.CFrame.RightVector
-		end
-		dir = Vector3.new(dir.X, 0, dir.Z)
-		if dir.Magnitude > 0 then
-			hum:Move(dir.Unit, false)
-			playAnim("walk")
-		else
-			hum:Move(Vector3.zero, false)
-			playAnim("idle")
-		end
-	end)
-	jumpConn = UserInputService.InputBegan:Connect(function(input, busy)
-		if busy then return end
-		if input.KeyCode == Enum.KeyCode.Space then
-			local hum = invisClone and invisClone:FindFirstChildOfClass("Humanoid")
-			if hum then
-				hum.Jump = true
-			end
-		end
-	end)
-	invisConn = clone.AncestryChanged:Connect(function(_, parent)
-		if not parent then
-			invisClone = nil
-			invisEnabled = false
-		end
-	end)
 end
 
-local invisToggle = mainTab:CreateToggle({
+local function enable()
+	if state then return false end
+
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not hum or not root or hum.Health <= 0 then return false end
+
+	local startCFrame = root.CFrame
+
+	local wasArchivable = char.Archivable
+	char.Archivable = true
+	local clone = char:Clone()
+	char.Archivable = wasArchivable
+
+	for _, d in ipairs(clone:GetDescendants()) do
+		if d:IsA("LuaSourceContainer") or d:IsA("Tool") or d:IsA("BodyMover") then
+			d:Destroy()
+		end
+	end
+	for _, d in ipairs(clone:GetDescendants()) do
+		if d:IsA("BasePart") then
+			d.Transparency = (d.Name == "HumanoidRootPart") and 1 or 0.5
+			d.CanCollide = true
+			d.Anchored = false
+		elseif d:IsA("Decal") then
+			d.Transparency = 0.5
+		end
+	end
+
+	local cloneRoot = clone:FindFirstChild("HumanoidRootPart")
+	local cloneHum = clone:FindFirstChildOfClass("Humanoid")
+	if not cloneRoot or not cloneHum then
+		clone:Destroy()
+		return false
+	end
+
+	cloneHum.PlatformStand = false
+	cloneHum.AutoRotate = true
+	clone.Parent = workspace
+	cloneRoot.CFrame = startCFrame
+	cloneRoot.AssemblyLinearVelocity = Vector3.zero
+	cloneHum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+
+	local animator = cloneHum:FindFirstChildOfClass("Animator")
+	if not animator then
+		animator = Instance.new("Animator")
+		animator.Parent = cloneHum
+	end
+
+	local tracks = {
+		idle = loadTrack(animator, ANIM_IDS.idle, true),
+		walk = loadTrack(animator, ANIM_IDS.walk, true),
+		jump = loadTrack(animator, ANIM_IDS.jump, false),
+		fall = loadTrack(animator, ANIM_IDS.fall, true),
+	}
+
+	state = {
+		char = char,
+		hum = hum,
+		root = root,
+		clone = clone,
+		cloneHum = cloneHum,
+		tracks = tracks,
+		connections = {},
+		saved = {},
+		walkSpeed = hum.WalkSpeed,
+		jumpPower = hum.JumpPower,
+		hipHeight = hum.HipHeight,
+		current = nil,
+	}
+
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("BasePart") then
+			state.saved[d] = { Transparency = d.Transparency, CanCollide = d.CanCollide }
+			d.Transparency = 1
+			d.CanCollide = false
+		elseif d:IsA("Decal") then
+			state.saved[d] = { Transparency = d.Transparency }
+			d.Transparency = 1
+		end
+	end
+
+	root.CFrame = startCFrame * HIDE_OFFSET * CFrame.Angles(math.pi, 0, 0)
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.Anchored = true
+	hum.PlatformStand = true
+	hum.WalkSpeed = 0
+	hum.JumpPower = 0
+
+	workspace.CurrentCamera.CameraSubject = cloneHum
+
+	_G.InvisibilityClone = clone
+	_G.InvisibilityEnabled = true
+
+	local tool = char:FindFirstChildOfClass("Tool")
+	if tool then attachTool(tool) end
+
+	table.insert(state.connections, char.ChildAdded:Connect(function(child)
+		if child:IsA("Tool") then
+			task.defer(attachTool, child)
+		end
+	end))
+
+	table.insert(state.connections, hum.Died:Connect(function()
+		cleanup(false)
+		if Toggle then
+			busy = true
+			Toggle:Set(false)
+			busy = false
+		end
+	end))
+
+	table.insert(state.connections, RunService.RenderStepped:Connect(function()
+		local s = state
+		if not s then return end
+
+		if not s.clone.Parent or s.cloneHum.Health <= 0 then
+			cleanup(true)
+			return
+		end
+
+		local flying = _G.CoolStudioFlying == true
+
+		if not flying then
+			s.cloneHum:Move(s.hum.MoveDirection, false)
+			s.cloneHum.Jump = UIS:IsKeyDown(Enum.KeyCode.Space) or s.hum.Jump
+		end
+
+		local want = "idle"
+		local floor = s.cloneHum.FloorMaterial
+		if flying then
+			want = "idle"
+		elseif floor == Enum.Material.Air then
+			want = (s.clone.HumanoidRootPart.AssemblyLinearVelocity.Y > 1) and "jump" or "fall"
+		elseif s.cloneHum.MoveDirection.Magnitude > 0.1 then
+			want = "walk"
+		end
+
+		if want ~= s.current then
+			if s.current then s.tracks[s.current]:Stop(0.1) end
+			s.tracks[want]:Play(0.1)
+			s.current = want
+		end
+	end))
+
+	return true
+end
+
+local function disable()
+	cleanup(true)
+end
+
+Toggle = Tab:CreateToggle({
 	Name = "Invisibility",
 	CurrentValue = false,
-	Flag = "InvisibilityToggle",
 	Callback = function(value)
+		if busy then return end
 		if value then
-			if not invisEnabled then
-				activateInvisibility()
+			if not enable() then
+				busy = true
+				Toggle:Set(false)
+				busy = false
 			end
 		else
-			if invisEnabled then
-				deactivateInvisibility()
-			end
+			disable()
 		end
 	end,
 })
 
-mainTab:CreateKeybind({
+Tab:CreateKeybind({
 	Name = "Invisibility Keybind",
 	CurrentKeybind = "X",
 	HoldToInteract = false,
-	Flag = "InvisibilityKeybind",
 	Callback = function()
-		invisToggle:Set(not invisEnabled)
+		busy = true
+		if state then
+			disable()
+			Toggle:Set(false)
+		elseif enable() then
+			Toggle:Set(true)
+		end
+		busy = false
 	end,
 })
 
-mainTab:CreateButton({
+local esp = {
+	enabled = false,
+	normalColor = Color3.fromRGB(180, 0, 255),
+	invisColor = Color3.fromRGB(255, 170, 0),
+	objects = {},
+	folder = nil,
+	conn = nil,
+}
+
+local function isInvisUser(root)
+	return root.CFrame.UpVector.Y < -0.95
+end
+
+local function createEsp(plr)
+	local ghost = Instance.new("Part")
+	ghost.Name = "Ghost_" .. plr.Name
+	ghost.Anchored = true
+	ghost.CanCollide = false
+	ghost.CanQuery = false
+	ghost.CanTouch = false
+	ghost.Transparency = 1
+	ghost.Size = Vector3.new(4, 5, 2)
+	ghost.Parent = esp.folder
+
+	local highlight = Instance.new("Highlight")
+	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	highlight.FillTransparency = 0.7
+	highlight.OutlineTransparency = 0
+	highlight.Enabled = false
+	highlight.Parent = esp.folder
+
+	local billboard = Instance.new("BillboardGui")
+	billboard.Size = UDim2.new(0, 200, 0, 40)
+	billboard.StudsOffset = Vector3.new(0, 3.5, 0)
+	billboard.AlwaysOnTop = true
+	billboard.Enabled = false
+	billboard.Parent = esp.folder
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, 0, 1, 0)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.GothamBold
+	label.TextSize = 14
+	label.TextStrokeTransparency = 0
+	label.Parent = billboard
+
+	local obj = { ghost = ghost, highlight = highlight, billboard = billboard, label = label }
+	esp.objects[plr] = obj
+	return obj
+end
+
+local function hideEsp(obj)
+	obj.highlight.Enabled = false
+	obj.billboard.Enabled = false
+	obj.highlight.Adornee = nil
+	obj.billboard.Adornee = nil
+end
+
+local function removeEsp(plr)
+	local obj = esp.objects[plr]
+	if not obj then return end
+	esp.objects[plr] = nil
+	obj.ghost:Destroy()
+	obj.highlight:Destroy()
+	obj.billboard:Destroy()
+end
+
+local function updateEsp()
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer then
+			local obj = esp.objects[plr] or createEsp(plr)
+			local char = plr.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+
+			if not root then
+				hideEsp(obj)
+			else
+				local invis = isInvisUser(root)
+				local color = invis and esp.invisColor or esp.normalColor
+				local pos
+
+				if invis then
+					pos = root.Position + Vector3.new(0, 80, 0)
+					obj.ghost.CFrame = CFrame.new(pos)
+					obj.highlight.Adornee = obj.ghost
+					obj.billboard.Adornee = obj.ghost
+				else
+					pos = root.Position
+					obj.highlight.Adornee = char
+					obj.billboard.Adornee = char:FindFirstChild("Head") or root
+				end
+
+				obj.highlight.FillColor = color
+				obj.highlight.OutlineColor = color
+				obj.label.TextColor3 = color
+				obj.label.Text = (invis and "[INVIS] " or "") .. plr.Name .. "\n" .. math.floor((cam.CFrame.Position - pos).Magnitude) .. " studs"
+				obj.highlight.Enabled = true
+				obj.billboard.Enabled = true
+			end
+		end
+	end
+end
+
+local function setEsp(on)
+	if on == esp.enabled then return end
+	esp.enabled = on
+
+	if on then
+		esp.folder = Instance.new("Folder")
+		esp.folder.Name = "CoolStudiosESP"
+		esp.folder.Parent = workspace
+		esp.conn = RunService.RenderStepped:Connect(updateEsp)
+	else
+		if esp.conn then
+			esp.conn:Disconnect()
+			esp.conn = nil
+		end
+		for plr in pairs(esp.objects) do
+			removeEsp(plr)
+		end
+		if esp.folder then
+			esp.folder:Destroy()
+			esp.folder = nil
+		end
+	end
+end
+
+local playerRemovingConn = Players.PlayerRemoving:Connect(removeEsp)
+
+Tab:CreateToggle({
+	Name = "ESP (Namen)",
+	CurrentValue = false,
+	Callback = function(value)
+		setEsp(value)
+	end,
+})
+
+Tab:CreateColorPicker({
+	Name = "Farbe: Spieler",
+	Color = esp.normalColor,
+	Callback = function(color)
+		esp.normalColor = color
+	end,
+})
+
+Tab:CreateColorPicker({
+	Name = "Farbe: Invis-Spieler",
+	Color = esp.invisColor,
+	Callback = function(color)
+		esp.invisColor = color
+	end,
+})
+
+local charRemovingConn = LocalPlayer.CharacterRemoving:Connect(function()
+	cleanup(false)
+	if Toggle then
+		busy = true
+		Toggle:Set(false)
+		busy = false
+	end
+end)
+
+local MiscTab = Window:CreateTab("Misc")
+
+MiscTab:CreateButton({
 	Name = "Unload",
 	Callback = function()
-		if invisEnabled then
-			deactivateInvisibility()
-		end
-		espEnabled = false
-		stopEsp()
-		window:Destroy()
+		busy = true
+		cleanup(true)
+		setEsp(false)
+		playerRemovingConn:Disconnect()
+		charRemovingConn:Disconnect()
+		_G.InvisibilityEnabled = nil
+		_G.InvisibilityClone = nil
+		Rayfield:Destroy()
 	end,
 })
-
-espTab:CreateToggle({
-	Name = "ESP",
-	CurrentValue = false,
-	Flag = "EspToggle",
-	Callback = function(value)
-		espEnabled = value
-		if value then
-			startEsp()
-		else
-			stopEsp()
-		end
-	end,
-})
-
-Players.PlayerRemoving:Connect(function(plr)
-	if plr.Character then
-		removeHighlight(plr.Character)
-	end
-end)
-
-LocalPlayer.CharacterAdded:Connect(function()
-	invisClone = nil
-	invisEnabled = false
-	animTracks = {}
-	savedParts = {}
-	cloneToolWeld = nil
-	currentTool = nil
-	if moveConn then
-		moveConn:Disconnect()
-		moveConn = nil
-	end
-	if jumpConn then
-		jumpConn:Disconnect()
-		jumpConn = nil
-	end
-	if invisConn then
-		invisConn:Disconnect()
-		invisConn = nil
-	end
-end)
