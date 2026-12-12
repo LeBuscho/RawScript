@@ -81,9 +81,18 @@ local detourLen = 55
 local tpOffset = 5
 local tpSettle = 0.1
 
+local espOn = false
+local espNames = true
+local espDist = 900
+
 local function notify(t, c)
     pcall(function() Rayfield:Notify({Title = t, Content = tostring(c), Duration = 3}) end)
     print("[Farm]", t, c)
+end
+
+local function getRoot()
+    local char = LocalPlayer.Character
+    return char and char:FindFirstChild("HumanoidRootPart")
 end
 
 local function getVehiclePart()
@@ -98,6 +107,10 @@ local function getVehiclePart()
         return seat
     end
     return nil
+end
+
+local function getSubject()
+    return getRoot() or getVehiclePart()
 end
 
 local function resolveFolder(containerName, exactName, keyword)
@@ -126,6 +139,89 @@ end
 local function findCookieFolder()
     return resolveFolder("Collectibles", "Xmas2026Cookies", "cookie")
 end
+
+local function partOf(child)
+    if child:IsA("BasePart") then return child end
+    return child.PrimaryPart or child:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local espEntries = {}
+
+local function clearEsp()
+    for p, e in pairs(espEntries) do
+        pcall(function() e.hl:Destroy() end)
+        pcall(function() e.bg:Destroy() end)
+        espEntries[p] = nil
+    end
+end
+
+local function updateEsp()
+    local folder = findCookieFolder()
+    local subject = getSubject()
+    local origin = subject and subject.Position or Vector3.zero
+    local seen = {}
+
+    if folder then
+        for _, child in ipairs(folder:GetChildren()) do
+            local p = partOf(child)
+            if p then
+                seen[p] = true
+                local e = espEntries[p]
+                if not e then
+                    local hl = Instance.new("Highlight")
+                    hl.Adornee = p
+                    hl.FillColor = Color3.fromRGB(255, 190, 60)
+                    hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+                    hl.FillTransparency = 0.7
+                    hl.OutlineTransparency = 0
+                    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                    hl.Parent = p
+
+                    local bg = Instance.new("BillboardGui")
+                    bg.Size = UDim2.new(0, 150, 0, 30)
+                    bg.StudsOffset = Vector3.new(0, 3, 0)
+                    bg.AlwaysOnTop = true
+                    bg.MaxDistance = espDist
+                    bg.Parent = p
+
+                    local txt = Instance.new("TextLabel")
+                    txt.BackgroundTransparency = 1
+                    txt.Size = UDim2.fromScale(1, 1)
+                    txt.Font = Enum.Font.GothamBold
+                    txt.TextScaled = true
+                    txt.TextColor3 = Color3.fromRGB(255, 235, 130)
+                    txt.TextStrokeTransparency = 0.4
+                    txt.Parent = bg
+
+                    e = {hl = hl, bg = bg, txt = txt}
+                    espEntries[p] = e
+                end
+                local d = math.floor((p.Position - origin).Magnitude)
+                e.hl.Enabled = true
+                e.bg.Enabled = espNames
+                e.bg.MaxDistance = espDist
+                e.txt.Text = "Keks " .. child.Name .. " (" .. d .. "m)"
+            end
+        end
+    end
+
+    for p, e in pairs(espEntries) do
+        if not seen[p] or not p.Parent then
+            pcall(function() e.hl:Destroy() end)
+            pcall(function() e.bg:Destroy() end)
+            espEntries[p] = nil
+        end
+    end
+end
+
+task.spawn(function()
+    while true do
+        task.wait(0.5)
+        if espOn then
+            pcall(updateEsp)
+        end
+    end
+end)
 
 local function cookieKey(obj)
     return obj.Name
@@ -197,29 +293,46 @@ local function requestStream(pos)
 end
 
 local function tpTo(part, targetPos, active)
+    requestStream(targetPos)
+    if tpSettle > 0 then task.wait(tpSettle) end
+    if active and not active() then return false end
+
     local char = LocalPlayer.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
-    requestStream(targetPos)
-    task.wait(tpSettle)
-    if active and not active() then return false end
-    pcall(function()
-        part:SetNetworkOwner(LocalPlayer)
-    end)
-    pcall(function()
-        part.AssemblyLinearVelocity = Vector3.zero
-        part.AssemblyAngularVelocity = Vector3.zero
-    end)
-    local cf = CFrame.new(Vector3.new(targetPos.X, targetPos.Y + tpOffset, targetPos.Z))
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local veh = getVehiclePart()
+
+    local cf = CFrame.new(targetPos + Vector3.new(0, tpOffset + (veh and 2 or 3), 0))
+
+    if part and part.Parent then
+        pcall(function()
+            part.AssemblyLinearVelocity = Vector3.zero
+            part.AssemblyAngularVelocity = Vector3.zero
+        end)
+        if not root or part ~= root then
+            pcall(function()
+                part:SetNetworkOwner(LocalPlayer)
+            end)
+        end
+    end
+
+    if hum and hum.Sit and veh then
+        pcall(function() veh.CFrame = cf end)
+    end
+
     local done = pcall(function()
-        part.CFrame = cf
         if root then
-            root.CFrame = cf + Vector3.new(0, 2, 0)
+            root.CFrame = cf
+            root.AssemblyLinearVelocity = Vector3.zero
+        elseif part then
+            part.CFrame = cf
         end
     end)
+
     task.wait(0.05)
-    pcall(function()
-        part.AssemblyLinearVelocity = Vector3.zero
-    end)
+    if root then
+        pcall(function() root.AssemblyLinearVelocity = Vector3.zero end)
+    end
     return done
 end
 
@@ -413,9 +526,9 @@ local function runSweep(opts)
         notify(opts.label, "Ordner nicht gefunden")
         return
     end
-    local part = getVehiclePart()
+    local part = opts.subject()
     if not part then
-        notify(opts.label, "kein Fahrzeug - erst einsteigen")
+        notify(opts.label, opts.noSubject)
         return
     end
     state.startPos = part.Position
@@ -425,10 +538,10 @@ local function runSweep(opts)
         while paused and opts.isActive() do task.wait(0.2) end
         if not opts.isActive() then break end
 
-        part = getVehiclePart() or part
+        part = opts.subject() or part
         folder = opts.getFolder() or folder
         if not part or not part.Parent then
-            notify(opts.label, "Fahrzeug weg - warte")
+            notify(opts.label, "Ziel weg - warte")
             task.wait(1)
             continue
         end
@@ -438,7 +551,7 @@ local function runSweep(opts)
         local seen = {}
 
         for _, child in ipairs(folder:GetChildren()) do
-            local p = child:IsA("BasePart") and child or child.PrimaryPart or child:FindFirstChildWhichIsA("BasePart", true)
+            local p = partOf(child)
             if p then
                 recordKnown(state, p.Position)
                 local key = opts.key(child, p)
@@ -502,12 +615,14 @@ local function startCookies()
     if collecting then return end
     collecting = true
     resetState(states.Keks)
-    notify("Kekse", "start")
+    notify("Kekse", "start - ohne Auto")
     task.spawn(function()
         runSweep({
             mode = "Keks",
             label = "Keks",
             getFolder = findCookieFolder,
+            subject = getSubject,
+            noSubject = "Charakter nicht geladen",
             key = cookieKey,
             move = tpTo,
             settle = function() return cookieWait end,
@@ -530,6 +645,8 @@ local function startFarm()
             mode = "Schnee",
             label = "Schnee",
             getFolder = findSnowmanFolder,
+            subject = getVehiclePart,
+            noSubject = "kein Fahrzeug - erst einsteigen",
             key = snowKey,
             move = flyTo,
             settle = function() return waitTime end,
@@ -542,7 +659,7 @@ local function startFarm()
     end)
 end
 
-Tab:CreateParagraph({Title = "Xmas Farm", Content = "Einsteigen. Kekse per TP, Schnee per Flug. Anti-AFK und Network-Pause-Killer laufen automatisch."})
+Tab:CreateParagraph({Title = "Xmas Farm", Content = "Kekse per TP ohne Auto, Schnee per Fahrzeug. ESP zeigt Kekse mit Nummer und Entfernung."})
 
 Tab:CreateSlider({
     Name = "Wartezeit Schnee",
@@ -574,6 +691,14 @@ Tab:CreateSlider({
     Increment = 0.02,
     CurrentValue = 0.1,
     Callback = function(v) tpSettle = v end
+})
+
+Tab:CreateSlider({
+    Name = "ESP Distanz",
+    Range = {100, 3000},
+    Increment = 50,
+    CurrentValue = 900,
+    Callback = function(v) espDist = v end
 })
 
 Tab:CreateSlider({
@@ -708,6 +833,25 @@ Tab:CreateButton({
 })
 
 Tab:CreateToggle({
+    Name = "Keks ESP",
+    CurrentValue = false,
+    Callback = function(v)
+        espOn = v
+        if v then
+            pcall(updateEsp)
+        else
+            clearEsp()
+        end
+    end
+})
+
+Tab:CreateToggle({
+    Name = "Keks Namen",
+    CurrentValue = true,
+    Callback = function(v) espNames = v end
+})
+
+Tab:CreateToggle({
     Name = "Schnee Farm",
     CurrentValue = false,
     Callback = function(v)
@@ -759,8 +903,10 @@ Tab:CreateButton({
             for _ in pairs(state.visited) do v += 1 end
             return v
         end
-        local part = getVehiclePart()
-        notify("Status", "Kekse " .. count(states.Keks) .. " | Schnee " .. count(states.Schnee) .. " besucht | Auto " .. (part and "ja" or "nein"))
+        local n = 0
+        for _ in pairs(espEntries) do n += 1 end
+        local root = getRoot()
+        notify("Status", "Kekse " .. count(states.Keks) .. " | Schnee " .. count(states.Schnee) .. " | ESP " .. n .. " | Char " .. (root and "da" or "fehlt"))
     end
 })
 
