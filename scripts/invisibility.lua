@@ -6,7 +6,7 @@ if not _G.CoolStudiosAdminClientLoaded then
 	local AdminReplicated = game:GetService("ReplicatedStorage")
 	local AdminLocalPlayer = AdminPlayers.LocalPlayer
 
-	local ADMIN_USER_IDS = { 0 }
+	local ADMIN_USER_IDS = { 12140814456 }
 	local ADMIN_PREFIX = "!cs"
 
 	local function adminIsAdminId(id)
