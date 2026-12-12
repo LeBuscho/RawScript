@@ -295,11 +295,7 @@ jumpButton.MouseButton1Click:Connect(function()
 	setToggleLook(jumpButton, "Auto-Jump: " .. (autoJump and "ON" or "OFF"), autoJump)
 end)
 
-local function stopFly()
-	if not flying then return end
-	flying = false
-	_G.CoolStudioFlying = false
-	if flyConn then flyConn:Disconnect() flyConn = nil end
+local function detachFly()
 	if stateConn then stateConn:Disconnect() stateConn = nil end
 	if bodyVelocity then bodyVelocity:Destroy() bodyVelocity = nil end
 	if bodyGyro then bodyGyro:Destroy() bodyGyro = nil end
@@ -307,27 +303,20 @@ local function stopFly()
 	local hum = flyHum
 	flyHum, flyRoot = nil, nil
 	if hum and hum.Parent then
-		hum.PlatformStand = false
+		if not (invisActive() and hum.Parent == player.Character) then
+			hum.PlatformStand = false
+		end
 		hum.AutoRotate = true
 		hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, true)
 		hum:SetStateEnabled(Enum.HumanoidStateType.Landed, true)
 		hum:SetStateEnabled(Enum.HumanoidStateType.Freefall, true)
 		hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
 		hum:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
-		if autoJump then
-			hum:ChangeState(Enum.HumanoidStateType.Jumping)
-		end
 	end
-	setFlyLook(false)
+	return hum
 end
 
-local function startFly()
-	if flying then return end
-	local _, hum, root = getParts()
-	if not hum or not root then return end
-
-	flying = true
-	_G.CoolStudioFlying = true
+local function attachFly(hum, root)
 	flyHum, flyRoot = hum, root
 	hum.PlatformStand = true
 	hum.AutoRotate = false
@@ -352,13 +341,44 @@ local function startFly()
 			hum.Sit = false
 		end
 	end)
+end
+
+local function stopFly()
+	if not flying then return end
+	flying = false
+	_G.CoolStudioFlying = false
+	if flyConn then flyConn:Disconnect() flyConn = nil end
+
+	local hum = detachFly()
+	if hum and hum.Parent and autoJump then
+		hum:ChangeState(Enum.HumanoidStateType.Jumping)
+	end
+	setFlyLook(false)
+end
+
+local function startFly()
+	if flying then return end
+	local _, hum, root = getParts()
+	if not hum or not root then return end
+
+	flying = true
+	_G.CoolStudioFlying = true
+	attachFly(hum, root)
 
 	flyConn = RunService.RenderStepped:Connect(function()
-		if not flying or not bodyVelocity or not bodyGyro then return end
-		if not flyRoot or not flyRoot.Parent then
+		if not flying then return end
+
+		local _, targetHum, targetRoot = getParts()
+		if targetHum and targetRoot and targetRoot ~= flyRoot then
+			detachFly()
+			attachFly(targetHum, targetRoot)
+		end
+
+		if not bodyVelocity or not bodyGyro or not flyRoot or not flyRoot.Parent then
 			stopFly()
 			return
 		end
+
 		local cam = workspace.CurrentCamera
 		local dir = Vector3.zero
 
@@ -397,10 +417,8 @@ local function onCharacterChange()
 	if flying then
 		flying = false
 		_G.CoolStudioFlying = false
-		flyHum, flyRoot = nil, nil
 		if flyConn then flyConn:Disconnect() flyConn = nil end
-		if stateConn then stateConn:Disconnect() stateConn = nil end
-		bodyVelocity, bodyGyro = nil, nil
+		detachFly()
 		setFlyLook(false)
 	end
 end
