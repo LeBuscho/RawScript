@@ -14,6 +14,7 @@ local RunService = game:GetService("RunService")
 local PathfindingService = game:GetService("PathfindingService")
 local VirtualUser = game:GetService("VirtualUser")
 local CoreGui = game:GetService("CoreGui")
+local TextChatService = game:GetService("TextChatService")
 local LocalPlayer = Players.LocalPlayer
 local TycoonsFolder = workspace:WaitForChild("Tycoons", 20)
 
@@ -1034,6 +1035,316 @@ local function approach(part, getTarget)
     return true
 end
 
+local BRIDGE = "?xf"
+local REPLY = "?xf-r"
+local chatMode = nil
+
+local function sendChat(msg)
+    if chatMode ~= "legacy" then
+        local okc = pcall(function()
+            local ch = TextChatService.TextChannels and TextChatService.TextChannels:FindFirstChild("RBXGeneral")
+            if not ch then error("kein Channel") end
+            ch:SendAsync(msg)
+        end)
+        if okc then
+            chatMode = "text"
+            return true
+        end
+    end
+    local okl = pcall(function()
+        local ev = game:GetService("ReplicatedStorage"):FindFirstChild("DefaultChatSystemChatEvents")
+        local req = ev and ev:FindFirstChild("SayMessageRequest")
+        if not req then error("kein Event") end
+        req:FireServer(msg, "All")
+    end)
+    if okl then chatMode = "legacy" return true end
+    return false
+end
+
+local function reply(msg)
+    sendChat(REPLY .. " " .. msg)
+end
+
+local adminFrozen = {}
+local adminFlung = {}
+
+local function claimChar(plr)
+    local char = plr.Character
+    if not char then return end
+    for _, d in ipairs(char:GetDescendants()) do
+        if d:IsA("BasePart") then
+            pcall(function() d:SetNetworkOwner(LocalPlayer) end)
+        end
+    end
+end
+
+local function adminTargets(name)
+    local list = {}
+    local low = string.lower(name or "")
+    if low == "all" or low == "alle" or low == "*" then
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer and p.Character then table.insert(list, p) end
+        end
+        return list
+    end
+    local hit = nil
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and string.lower(p.Name) == low then
+            hit = p
+            break
+        end
+    end
+    if not hit then
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer and string.find(string.lower(p.Name), low, 1, true) then
+                hit = p
+                break
+            end
+        end
+    end
+    if hit and hit.Character then table.insert(list, hit) end
+    return list
+end
+
+local function adminRoot(plr)
+    local char = plr.Character
+    return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function adminHum(plr)
+    local char = plr.Character
+    return char and char:FindFirstChildOfClass("Humanoid")
+end
+
+local function adminFreeze(plr)
+    local root = adminRoot(plr)
+    local hum = adminHum(plr)
+    if not root then return false end
+    claimChar(plr)
+    pcall(function() hum.PlatformStand = true end)
+    adminFrozen[plr] = root.CFrame
+    return true
+end
+
+local function adminUnfreeze(plr)
+    adminFrozen[plr] = nil
+    local hum = adminHum(plr)
+    pcall(function() hum.PlatformStand = false end)
+    local root = adminRoot(plr)
+    if root then
+        pcall(function() root.AssemblyLinearVelocity = Vector3.zero end)
+    end
+end
+
+local function adminFling(plr)
+    if not plr.Character then return false end
+    claimChar(plr)
+    local hum = adminHum(plr)
+    pcall(function() hum.PlatformStand = true end)
+    adminFlung[plr] = true
+    return true
+end
+
+local function adminUnfling(plr)
+    adminFlung[plr] = nil
+    local hum = adminHum(plr)
+    pcall(function() hum.PlatformStand = false end)
+end
+
+local function adminKill(plr)
+    local hum = adminHum(plr)
+    if not hum then return false end
+    claimChar(plr)
+    pcall(function()
+        hum.Health = 0
+        hum:ChangeState(Enum.HumanoidStateType.Dead)
+    end)
+    return true
+end
+
+local function adminBring(plr)
+    local myPart = getVehiclePart() or getRoot()
+    local root = adminRoot(plr)
+    if not myPart or not root then return false end
+    claimChar(plr)
+    local goal = CFrame.new(myPart.Position + Vector3.new(math.random(-12, 12), 6, math.random(-12, 12)))
+    pcall(function()
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        root.CFrame = goal
+    end)
+    adminFrozen[plr] = goal
+    return true
+end
+
+RunService.Heartbeat:Connect(function()
+    for plr, cf in pairs(adminFrozen) do
+        local root = adminRoot(plr)
+        if root then
+            pcall(function() root:SetNetworkOwner(LocalPlayer) end)
+            pcall(function()
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+                root.CFrame = cf
+            end)
+        else
+            adminFrozen[plr] = nil
+        end
+    end
+
+    for plr in pairs(adminFlung) do
+        local char = plr.Character
+        if char then
+            for _, d in ipairs(char:GetDescendants()) do
+                if d:IsA("BasePart") then
+                    pcall(function()
+                        d:SetNetworkOwner(LocalPlayer)
+                        d.AssemblyAngularVelocity = Vector3.new(0, 400, 0)
+                        d.AssemblyLinearVelocity = Vector3.new(0, 60, 0)
+                    end)
+                end
+            end
+        else
+            adminFlung[plr] = nil
+        end
+    end
+end)
+
+local function adminStatus()
+    return "farm=" .. tostring(farming) ..
+        " keks=" .. tostring(collecting) ..
+        " bau=" .. tostring(building) ..
+        " drive=" .. tostring(driveOn) ..
+        " pause=" .. tostring(paused) ..
+        " freezes=" .. tostring(#(function()
+            local t = {}
+            for p in pairs(adminFrozen) do table.insert(t, p) end
+            return t
+        end)()) ..
+        " flings=" .. tostring(#(function()
+            local t = {}
+            for p in pairs(adminFlung) do table.insert(t, p) end
+            return t
+        end)())
+end
+
+local function handleCommand(text)
+    if string.sub(text, 1, #BRIDGE + 1) ~= BRIDGE .. " " then return end
+    local rest = string.sub(text, #BRIDGE + 2)
+    local cmd, arg = string.match(rest, "^(%S+)%s*(.-)%s*$")
+    if not cmd then return end
+    cmd = string.lower(cmd)
+
+    if cmd == "ping" then
+        reply("pong " .. LocalPlayer.Name)
+        return
+    end
+
+    if cmd == "status" then
+        reply("status " .. adminStatus())
+        return
+    end
+
+    if cmd == "pause" then
+        paused = (arg == "on" or arg == "an")
+        reply("pause " .. tostring(paused))
+        return
+    end
+
+    if cmd == "farm" then
+        if arg == "on" or arg == "an" then startFarm() else farming = false end
+        reply("farm " .. tostring(farming))
+        return
+    end
+
+    if cmd == "keks" then
+        if arg == "on" or arg == "an" then startCookies() else collecting = false end
+        reply("keks " .. tostring(collecting))
+        return
+    end
+
+    if cmd == "esp" then
+        espOn = (arg == "on" or arg == "an")
+        if espOn then pcall(updateEsp) else clearEsp() end
+        reply("esp " .. tostring(espOn))
+        return
+    end
+
+    if cmd == "freeze" or cmd == "fling" or cmd == "kill" or cmd == "bring"
+        or cmd == "unfreeze" or cmd == "unfling" then
+        local list = adminTargets(arg)
+        if #list == 0 then
+            reply(cmd .. " fail " .. tostring(arg))
+            return
+        end
+        local n = 0
+        for _, plr in ipairs(list) do
+            local okc = false
+            if cmd == "freeze" then okc = adminFreeze(plr)
+            elseif cmd == "unfreeze" then adminUnfreeze(plr) okc = true
+            elseif cmd == "fling" then okc = adminFling(plr)
+            elseif cmd == "unfling" then adminUnfling(plr) okc = true
+            elseif cmd == "kill" then okc = adminKill(plr)
+            elseif cmd == "bring" then okc = adminBring(plr)
+            end
+            if okc then n += 1 end
+        end
+        reply(cmd .. " ok " .. n)
+        return
+    end
+
+    if cmd == "releaseall" then
+        for plr in pairs(adminFrozen) do adminUnfreeze(plr) end
+        for plr in pairs(adminFlung) do adminUnfling(plr) end
+        adminFrozen = {}
+        adminFlung = {}
+        reply("releaseall ok")
+        return
+    end
+
+    if cmd == "goto" then
+        task.spawn(function()
+            local list = adminTargets(arg)
+            local target = list[1]
+            if not target then
+                reply("goto fail")
+                return
+            end
+            local part = getVehiclePart() or getRoot()
+            if not part then
+                reply("goto nochar")
+                return
+            end
+            pcall(function() part:SetNetworkOwner(LocalPlayer) end)
+            local root = adminRoot(target)
+            if not root then
+                reply("goto fail")
+                return
+            end
+            requestStream(root.Position)
+            task.wait(0.1)
+            if flyTo(part, root.Position + Vector3.new(0, 10, 0), function() return true end) then
+                reply("goto ok " .. target.Name)
+            else
+                reply("goto fail")
+            end
+        end)
+        return
+    end
+end
+
+local function hookChat(plr)
+    plr.Chatted:Connect(function(text)
+        local okc, err = pcall(handleCommand, text)
+        if not okc then
+            reply("err " .. tostring(err))
+        end
+    end)
+end
+
+for _, p in ipairs(Players:GetPlayers()) do hookChat(p) end
+Players.PlayerAdded:Connect(hookChat)
+
 Tab:CreateParagraph({Title = "Xmas Farm", Content = "Kekse per TP ohne Auto, Schnee per Fahrzeug. ESP zeigt Kekse mit Nummer und Entfernung."})
 
 Tab:CreateSlider({
@@ -1563,7 +1874,7 @@ if getgenv().XmasFarm then
 end
 
 getgenv().XmasFarm = {
-    version = "1.0",
+    version = "1.1",
     alive = true,
     getRoot = getRoot,
     getVehiclePart = getVehiclePart,
@@ -1573,13 +1884,8 @@ getgenv().XmasFarm = {
     requestStream = requestStream,
     notify = notify,
     setPaused = function(v) paused = v end,
-    isPaused = function() return paused end,
     setFarm = function(v) if v then startFarm() else farming = false end end,
-    isFarming = function() return farming end,
     setCookies = function(v) if v then startCookies() else collecting = false end end,
-    isCollecting = function() return collecting end,
-    isBuilding = function() return building end,
-    isDriving = function() return driveOn end,
     setEsp = function(v)
         espOn = v
         if v then pcall(updateEsp) else clearEsp() end
@@ -1587,4 +1893,4 @@ getgenv().XmasFarm = {
 }
 
 notify("Xmas Farm", "geladen")
-print("Xmas Farm geladen")
+print("Xmas Farm geladen (Bridge " .. BRIDGE .. " aktiv)")
