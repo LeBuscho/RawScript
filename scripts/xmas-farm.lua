@@ -171,12 +171,6 @@ local function requestStream(pos)
     end)
 end
 
-local function parseVec(text)
-    local x, y, z = string.match(text, "(-?%d+%.?%d*)%s*,%s*(-?%d+%.?%d*)%s*,%s*(-?%d+%.?%d*)")
-    if not x then return nil end
-    return Vector3.new(tonumber(x), tonumber(y), tonumber(z))
-end
-
 local function tpTo(part, targetPos, active)
     requestStream(targetPos)
     if tpSettle > 0 then task.wait(tpSettle) end
@@ -1384,106 +1378,182 @@ TycoonTab:CreateButton({
     end
 })
 
-DriveTab:CreateParagraph({Title = "Auto Drive", Content = "Setzt das Auto auf den Startpunkt, beschleunigt vorne immer weiter und setzt es kurz vor Ziel wieder zurueck. Steuerung: nur einsteigen, Toggle an."})
+local driveOk, driveErr = pcall(function()
+    DriveTab:CreateParagraph({Title = "Auto Drive", Content = "Start und Ziel per Slider setzen, einsteigen, Toggle an. Das Auto wird auf den Start gesetzt, vorne immer schneller und kurz vor Ziel zurueck."})
 
-DriveTab:CreateInput({
-    Name = "Start",
-    CurrentValue = "2938, 799, 2598",
-    Placeholder = "x, y, z",
-    RemoveTextAfterFocusLost = false,
-    Callback = function(text)
-        local v = parseVec(text)
-        if v then driveStart = v end
-    end
-})
+    local startX, startY, startZ, endX, endY, endZ
 
-DriveTab:CreateInput({
-    Name = "Ziel",
-    CurrentValue = "3125, 799, 3992",
-    Placeholder = "x, y, z",
-    RemoveTextAfterFocusLost = false,
-    Callback = function(text)
-        local v = parseVec(text)
-        if v then driveEnd = v end
-    end
-})
+    startX = DriveTab:CreateSlider({
+        Name = "Start X",
+        Range = {-6000, 6000},
+        Increment = 1,
+        CurrentValue = math.floor(driveStart.X),
+        Callback = function(v) driveStart = Vector3.new(v, driveStart.Y, driveStart.Z) end
+    })
 
-DriveTab:CreateSlider({
-    Name = "Starttempo",
-    Range = {10, 200},
-    Increment = 5,
-    CurrentValue = 60,
-    Callback = function(v) driveBase = v end
-})
+    startY = DriveTab:CreateSlider({
+        Name = "Start Y",
+        Range = {-500, 2000},
+        Increment = 1,
+        CurrentValue = math.floor(driveStart.Y),
+        Callback = function(v) driveStart = Vector3.new(driveStart.X, v, driveStart.Z) end
+    })
 
-DriveTab:CreateSlider({
-    Name = "Beschleunigung",
-    Range = {5, 200},
-    Increment = 5,
-    CurrentValue = 45,
-    Callback = function(v) driveAccel = v end
-})
+    startZ = DriveTab:CreateSlider({
+        Name = "Start Z",
+        Range = {-6000, 6000},
+        Increment = 1,
+        CurrentValue = math.floor(driveStart.Z),
+        Callback = function(v) driveStart = Vector3.new(driveStart.X, driveStart.Y, v) end
+    })
 
-DriveTab:CreateSlider({
-    Name = "Max Tempo",
-    Range = {100, 900},
-    Increment = 10,
-    CurrentValue = 450,
-    Callback = function(v) driveMax = v end
-})
+    endX = DriveTab:CreateSlider({
+        Name = "Ziel X",
+        Range = {-6000, 6000},
+        Increment = 1,
+        CurrentValue = math.floor(driveEnd.X),
+        Callback = function(v) driveEnd = Vector3.new(v, driveEnd.Y, driveEnd.Z) end
+    })
 
-DriveTab:CreateSlider({
-    Name = "Rueck-TP Abstand",
-    Range = {40, 300},
-    Increment = 10,
-    CurrentValue = 60,
-    Callback = function(v) driveStopDist = v end
-})
+    endY = DriveTab:CreateSlider({
+        Name = "Ziel Y",
+        Range = {-500, 2000},
+        Increment = 1,
+        CurrentValue = math.floor(driveEnd.Y),
+        Callback = function(v) driveEnd = Vector3.new(driveEnd.X, v, driveEnd.Z) end
+    })
 
-DriveTab:CreateSlider({
-    Name = "Start-Versatz",
-    Range = {0, 100},
-    Increment = 5,
-    CurrentValue = 25,
-    Callback = function(v) driveBackOffset = v end
-})
+    endZ = DriveTab:CreateSlider({
+        Name = "Ziel Z",
+        Range = {-6000, 6000},
+        Increment = 1,
+        CurrentValue = math.floor(driveEnd.Z),
+        Callback = function(v) driveEnd = Vector3.new(driveEnd.X, driveEnd.Y, v) end
+    })
 
-DriveTab:CreateToggle({
-    Name = "Auto Drive",
-    CurrentValue = false,
-    Callback = function(v)
-        if v then
-            startDrive()
-        else
-            driveOn = false
-            notify("Fahren", "aus")
+    DriveTab:CreateButton({
+        Name = "Aktuelle Position als Start",
+        Callback = function()
+            local part = getVehiclePart() or getRoot()
+            if not part then
+                notify("Fahren", "kein Ziel gefunden")
+                return
+            end
+            local p = part.Position
+            driveStart = p
+            pcall(function() startX:Set(math.floor(p.X)) end)
+            pcall(function() startY:Set(math.floor(p.Y)) end)
+            pcall(function() startZ:Set(math.floor(p.Z)) end)
+            notify("Fahren", "Start gesetzt")
         end
-    end
-})
+    })
 
-DriveTab:CreateButton({
-    Name = "Zum Start tp",
-    Callback = function()
-        local part = tpVehicleTo(driveStart)
-        if part then
-            notify("Fahren", "zum Start getp")
-        else
-            notify("Fahren", "kein Fahrzeug")
+    DriveTab:CreateButton({
+        Name = "Aktuelle Position als Ziel",
+        Callback = function()
+            local part = getVehiclePart() or getRoot()
+            if not part then
+                notify("Fahren", "kein Ziel gefunden")
+                return
+            end
+            local p = part.Position
+            driveEnd = p
+            pcall(function() endX:Set(math.floor(p.X)) end)
+            pcall(function() endY:Set(math.floor(p.Y)) end)
+            pcall(function() endZ:Set(math.floor(p.Z)) end)
+            notify("Fahren", "Ziel gesetzt")
         end
-    end
-})
+    })
 
-DriveTab:CreateButton({
-    Name = "Zum Ziel tp",
-    Callback = function()
-        local part = tpVehicleTo(driveEnd)
-        if part then
-            notify("Fahren", "zum Ziel getp")
-        else
-            notify("Fahren", "kein Fahrzeug")
+    DriveTab:CreateButton({
+        Name = "Werte anzeigen",
+        Callback = function()
+            notify("Fahren", "Start " .. math.floor(driveStart.X) .. ", " .. math.floor(driveStart.Y) .. ", " .. math.floor(driveStart.Z))
+            notify("Fahren", "Ziel " .. math.floor(driveEnd.X) .. ", " .. math.floor(driveEnd.Y) .. ", " .. math.floor(driveEnd.Z))
         end
-    end
-})
+    })
+
+    DriveTab:CreateSlider({
+        Name = "Starttempo",
+        Range = {10, 200},
+        Increment = 5,
+        CurrentValue = 60,
+        Callback = function(v) driveBase = v end
+    })
+
+    DriveTab:CreateSlider({
+        Name = "Beschleunigung",
+        Range = {5, 200},
+        Increment = 5,
+        CurrentValue = 45,
+        Callback = function(v) driveAccel = v end
+    })
+
+    DriveTab:CreateSlider({
+        Name = "Max Tempo",
+        Range = {100, 900},
+        Increment = 10,
+        CurrentValue = 450,
+        Callback = function(v) driveMax = v end
+    })
+
+    DriveTab:CreateSlider({
+        Name = "Rueck-TP Abstand",
+        Range = {40, 300},
+        Increment = 10,
+        CurrentValue = 60,
+        Callback = function(v) driveStopDist = v end
+    })
+
+    DriveTab:CreateSlider({
+        Name = "Start-Versatz",
+        Range = {0, 100},
+        Increment = 5,
+        CurrentValue = 25,
+        Callback = function(v) driveBackOffset = v end
+    })
+
+    DriveTab:CreateToggle({
+        Name = "Auto Drive",
+        CurrentValue = false,
+        Callback = function(v)
+            if v then
+                startDrive()
+            else
+                driveOn = false
+                notify("Fahren", "aus")
+            end
+        end
+    })
+
+    DriveTab:CreateButton({
+        Name = "Zum Start tp",
+        Callback = function()
+            local part = tpVehicleTo(driveStart)
+            if part then
+                notify("Fahren", "zum Start getp")
+            else
+                notify("Fahren", "kein Fahrzeug")
+            end
+        end
+    })
+
+    DriveTab:CreateButton({
+        Name = "Zum Ziel tp",
+        Callback = function()
+            local part = tpVehicleTo(driveEnd)
+            if part then
+                notify("Fahren", "zum Ziel getp")
+            else
+                notify("Fahren", "kein Fahrzeug")
+            end
+        end
+    })
+end)
+
+if not driveOk then
+    notify("Fahren", "Tab Fehler: " .. tostring(driveErr))
+end
 
 notify("Xmas Farm", "geladen")
 print("Xmas Farm geladen")
