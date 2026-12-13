@@ -102,8 +102,7 @@ local driveAccel = 45
 local driveMax = 450
 local driveStopDist = 60
 local driveBackOffset = 25
-local tweenSpeed = 1200
-local tweenMaxTime = 2.5
+local driveMoveTimeout = 30
 
 local function notify(t, c)
     pcall(function() Rayfield:Notify({Title = t, Content = tostring(c), Duration = 3}) end)
@@ -901,64 +900,15 @@ local function startBuild()
     end)
 end
 
-local function tweenTeleport(part, targetPos, active, duration)
-    if not part or not part.Parent then return false end
-    requestStream(targetPos)
-    if tpSettle > 0 then task.wait(tpSettle) end
-    if active and not active() then return false end
-
-    pcall(function() part:SetNetworkOwner(LocalPlayer) end)
-    pcall(function()
-        part.AssemblyLinearVelocity = Vector3.zero
-        part.AssemblyAngularVelocity = Vector3.zero
-    end)
-
-    local startCF = part.CFrame
-    local root = getRoot()
-    local rootOff = root and (root.Position - part.Position) or nil
-    local goalCF = CFrame.new(targetPos) * (startCF - startCF.Position)
-    local dist = (targetPos - startCF.Position).Magnitude
-    local dur = duration or math.clamp(dist / math.max(tweenSpeed, 1), 0.08, tweenMaxTime)
-    local t0 = os.clock()
-
-    while part.Parent do
-        if active and not active() then return false end
-        local a = math.clamp((os.clock() - t0) / dur, 0, 1)
-        local e = a * a * (3 - 2 * a)
-        local cf = startCF:Lerp(goalCF, e)
-        pcall(function()
-            part.CFrame = cf
-            part.AssemblyLinearVelocity = Vector3.zero
-            part.AssemblyAngularVelocity = Vector3.zero
-        end)
-        if root and root.Parent and rootOff then
-            pcall(function()
-                root.CFrame = cf + rootOff
-                root.AssemblyLinearVelocity = Vector3.zero
-            end)
-        end
-        if a >= 1 then break end
-        RunService.Heartbeat:Wait()
-    end
-
-    pcall(function()
-        part.CFrame = goalCF
-        part.AssemblyLinearVelocity = Vector3.zero
-        part.AssemblyAngularVelocity = Vector3.zero
-    end)
-    if root and root.Parent and rootOff then
-        pcall(function()
-            root.CFrame = goalCF + rootOff
-            root.AssemblyLinearVelocity = Vector3.zero
-        end)
-    end
-    return true
-end
-
-local function tpVehicleTo(pos, active, duration)
+local function flingVehicleTo(pos, active)
+    local act = active or function() return true end
     local part = getVehiclePart()
     if not part then return nil end
-    if not tweenTeleport(part, pos, active, duration) then return nil end
+    requestStream(pos)
+    if tpSettle > 0 then task.wait(tpSettle) end
+    if not act() then return nil end
+    pcall(function() part:SetNetworkOwner(LocalPlayer) end)
+    flyTo(part, pos, act)
     return getVehiclePart() or part
 end
 
@@ -980,8 +930,16 @@ local function runDrive()
 
         local back = driveStart - dir * driveBackOffset
         back = back + Vector3.new(math.random(-15, 15), 0, math.random(-15, 15))
-        part = tpVehicleTo(back, function() return driveOn end) or part
-        notify("Fahren", "Start erreicht - beschleunige")
+        local moved = flingVehicleTo(back, function() return driveOn end)
+        if not driveOn then break end
+        if moved then
+            part = moved
+            notify("Fahren", "Start erreicht - beschleunige")
+        else
+            notify("Fahren", "Start nicht erreichbar - neuer Versuch")
+            task.wait(0.5)
+            continue
+        end
 
         local speed = driveBase
         local last = os.clock()
@@ -1017,8 +975,8 @@ local function runDrive()
                         notify("Fahren", "haengt - zurueck")
                         break
                     end
-                    local up = Vector3.new(0, 30, 0)
-                    tpVehicleTo(pos + up + dir * 20, function() return driveOn end, 0.25)
+                    local nudgeTarget = pos + Vector3.new(0, 30, 0) + dir * 20
+                    driveTo(part, nudgeTarget, function() return driveOn end)
                     part = getVehiclePart() or part
                     stuckPos = part.Position
                     stuckAt = os.clock()
@@ -1418,7 +1376,7 @@ TycoonTab:CreateButton({
 })
 
 local driveOk, driveErr = pcall(function()
-    DriveTab:CreateParagraph({Title = "Auto Drive", Content = "Start und Ziel per Slider setzen, einsteigen, Toggle an. Das Auto wird weich per Tween an den Start gesetzt, vorne immer schneller und kurz vor Ziel zurueck."})
+    DriveTab:CreateParagraph({Title = "Auto Drive", Content = "Start und Ziel per Slider setzen, einsteigen, Toggle an. Das Auto wird genau wie beim Schnee Farmen per Flug (Velocity) zum Start gebracht, vorne immer schneller und kurz vor Ziel zurueck."})
 
     local startX, startY, startZ, endX, endY, endZ
 
@@ -1552,22 +1510,6 @@ local driveOk, driveErr = pcall(function()
         Callback = function(v) driveBackOffset = v end
     })
 
-    DriveTab:CreateSlider({
-        Name = "Tween Tempo",
-        Range = {200, 4000},
-        Increment = 100,
-        CurrentValue = 1200,
-        Callback = function(v) tweenSpeed = v end
-    })
-
-    DriveTab:CreateSlider({
-        Name = "Tween Max Dauer",
-        Range = {0.5, 8},
-        Increment = 0.5,
-        CurrentValue = 2.5,
-        Callback = function(v) tweenMaxTime = v end
-    })
-
     DriveTab:CreateToggle({
         Name = "Auto Drive",
         CurrentValue = false,
@@ -1582,26 +1524,30 @@ local driveOk, driveErr = pcall(function()
     })
 
     DriveTab:CreateButton({
-        Name = "Zum Start tween",
+        Name = "Zum Start fliegen",
         Callback = function()
-            local part = tpVehicleTo(driveStart)
-            if part then
-                notify("Fahren", "zum Start getweent")
-            else
-                notify("Fahren", "kein Fahrzeug")
-            end
+            task.spawn(function()
+                local part = flingVehicleTo(driveStart)
+                if part then
+                    notify("Fahren", "am Start")
+                else
+                    notify("Fahren", "kein Fahrzeug oder nicht erreichbar")
+                end
+            end)
         end
     })
 
     DriveTab:CreateButton({
-        Name = "Zum Ziel tween",
+        Name = "Zum Ziel fliegen",
         Callback = function()
-            local part = tpVehicleTo(driveEnd)
-            if part then
-                notify("Fahren", "zum Ziel getweent")
-            else
-                notify("Fahren", "kein Fahrzeug")
-            end
+            task.spawn(function()
+                local part = flingVehicleTo(driveEnd)
+                if part then
+                    notify("Fahren", "am Ziel")
+                else
+                    notify("Fahren", "kein Fahrzeug oder nicht erreichbar")
+                end
+            end)
         end
     })
 end)
