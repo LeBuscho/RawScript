@@ -15,6 +15,7 @@ local PathfindingService = game:GetService("PathfindingService")
 local VirtualUser = game:GetService("VirtualUser")
 local CoreGui = game:GetService("CoreGui")
 local LocalPlayer = Players.LocalPlayer
+local TycoonsFolder = workspace:WaitForChild("Tycoons", 20)
 
 local function destroyNetworkPause()
     pcall(function()
@@ -66,10 +67,12 @@ local Window = Rayfield:CreateWindow({
 })
 
 local Tab = Window:CreateTab("Farm")
+local TycoonTab = Window:CreateTab("Tycoon")
 
 local farming = false
 local collecting = false
 local paused = false
+local building = false
 local selectedPlayer = "Niemand"
 local waitTime = 10
 local cookieWait = 0.25
@@ -84,6 +87,10 @@ local tpSettle = 0.1
 local espOn = false
 local espNames = true
 local espDist = 900
+
+local selectedSlot = "Niemand"
+local buildWait = 1
+local buildRetries = 3
 
 local function notify(t, c)
     pcall(function() Rayfield:Notify({Title = t, Content = tostring(c), Duration = 3}) end)
@@ -143,145 +150,6 @@ end
 local function partOf(child)
     if child:IsA("BasePart") then return child end
     return child.PrimaryPart or child:FindFirstChildWhichIsA("BasePart", true)
-end
-
-local espEntries = {}
-
-local function clearEsp()
-    for p, e in pairs(espEntries) do
-        pcall(function() e.hl:Destroy() end)
-        pcall(function() e.bg:Destroy() end)
-        espEntries[p] = nil
-    end
-end
-
-local function updateEsp()
-    local folder = findCookieFolder()
-    local subject = getSubject()
-    local origin = subject and subject.Position or Vector3.zero
-    local seen = {}
-
-    if folder then
-        for _, child in ipairs(folder:GetChildren()) do
-            local p = partOf(child)
-            if p then
-                seen[p] = true
-                local e = espEntries[p]
-                if not e then
-                    local hl = Instance.new("Highlight")
-                    hl.Adornee = p
-                    hl.FillColor = Color3.fromRGB(255, 190, 60)
-                    hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-                    hl.FillTransparency = 0.7
-                    hl.OutlineTransparency = 0
-                    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-                    hl.Parent = p
-
-                    local bg = Instance.new("BillboardGui")
-                    bg.Size = UDim2.new(0, 150, 0, 30)
-                    bg.StudsOffset = Vector3.new(0, 3, 0)
-                    bg.AlwaysOnTop = true
-                    bg.MaxDistance = espDist
-                    bg.Parent = p
-
-                    local txt = Instance.new("TextLabel")
-                    txt.BackgroundTransparency = 1
-                    txt.Size = UDim2.fromScale(1, 1)
-                    txt.Font = Enum.Font.GothamBold
-                    txt.TextScaled = true
-                    txt.TextColor3 = Color3.fromRGB(255, 235, 130)
-                    txt.TextStrokeTransparency = 0.4
-                    txt.Parent = bg
-
-                    e = {hl = hl, bg = bg, txt = txt}
-                    espEntries[p] = e
-                end
-                local d = math.floor((p.Position - origin).Magnitude)
-                e.hl.Enabled = true
-                e.bg.Enabled = espNames
-                e.bg.MaxDistance = espDist
-                e.txt.Text = "Keks " .. child.Name .. " (" .. d .. "m)"
-            end
-        end
-    end
-
-    for p, e in pairs(espEntries) do
-        if not seen[p] or not p.Parent then
-            pcall(function() e.hl:Destroy() end)
-            pcall(function() e.bg:Destroy() end)
-            espEntries[p] = nil
-        end
-    end
-end
-
-task.spawn(function()
-    while true do
-        task.wait(0.5)
-        if espOn then
-            pcall(updateEsp)
-        end
-    end
-end)
-
-local function cookieKey(obj)
-    return obj.Name
-end
-
-local function snowKey(obj, part)
-    return obj.Name .. "@" .. math.floor(part.Position.X / 40) .. "_" .. math.floor(part.Position.Z / 40)
-end
-
-local states = {
-    Keks = {visited = {}, tries = {}, skipUntil = {}, known = {}, swept = {}, startPos = nil},
-    Schnee = {visited = {}, tries = {}, skipUntil = {}, known = {}, swept = {}, startPos = nil}
-}
-
-local function recordKnown(state, pos)
-    table.insert(state.known, pos)
-    if #state.known > 3000 then
-        local trimmed = {}
-        for i = #state.known - 1499, #state.known do
-            table.insert(trimmed, state.known[i])
-        end
-        state.known = trimmed
-    end
-end
-
-local function resetState(state)
-    state.visited = {}
-    state.tries = {}
-    state.skipUntil = {}
-    state.swept = {}
-end
-
-local function frontier(state, fallback)
-    local start = state.startPos or fallback
-    local best, bestD = nil, -1
-    for _, p in ipairs(state.known) do
-        local d = (p - start).Magnitude
-        if d > bestD then
-            bestD = d
-            best = p
-        end
-    end
-    return best or fallback
-end
-
-local function nextSearchPoint(state, anchor)
-    local f = frontier(state, anchor)
-    for r = searchStep, searchMax, searchStep do
-        for i = 0, 11 do
-            local ang = (i / 12) * math.pi * 2
-            local x = f.X + math.cos(ang) * r
-            local z = f.Z + math.sin(ang) * r
-            local cell = math.floor(x / searchStep) .. "_" .. math.floor(z / searchStep)
-            if not state.swept[cell] then
-                state.swept[cell] = true
-                return Vector3.new(x, f.Y, z)
-            end
-        end
-    end
-    return nil
 end
 
 local function requestStream(pos)
@@ -519,6 +387,147 @@ local function flyTo(part, targetPos, active)
     return true
 end
 
+local espEntries = {}
+
+local function clearEsp()
+    for p, e in pairs(espEntries) do
+        pcall(function() e.hl:Destroy() end)
+        pcall(function() e.bg:Destroy() end)
+        espEntries[p] = nil
+    end
+end
+
+local function updateEsp()
+    local folder = findCookieFolder()
+    local subject = getSubject()
+    local origin = subject and subject.Position or Vector3.zero
+    local seen = {}
+
+    if folder then
+        for _, child in ipairs(folder:GetChildren()) do
+            local p = partOf(child)
+            if p then
+                seen[p] = true
+                local e = espEntries[p]
+                if not e then
+                    local hl = Instance.new("Highlight")
+                    hl.Adornee = p
+                    hl.FillColor = Color3.fromRGB(255, 190, 60)
+                    hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+                    hl.FillTransparency = 0.7
+                    hl.OutlineTransparency = 0
+                    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                    hl.Parent = p
+
+                    local bg = Instance.new("BillboardGui")
+                    bg.Size = UDim2.new(0, 150, 0, 30)
+                    bg.StudsOffset = Vector3.new(0, 3, 0)
+                    bg.AlwaysOnTop = true
+                    bg.MaxDistance = espDist
+                    bg.Parent = p
+
+                    local txt = Instance.new("TextLabel")
+                    txt.BackgroundTransparency = 1
+                    txt.Size = UDim2.fromScale(1, 1)
+                    txt.Font = Enum.Font.GothamBold
+                    txt.TextScaled = true
+                    txt.TextColor3 = Color3.fromRGB(255, 235, 130)
+                    txt.TextStrokeTransparency = 0.4
+                    txt.Parent = bg
+
+                    e = {hl = hl, bg = bg, txt = txt}
+                    espEntries[p] = e
+                end
+                local d = math.floor((p.Position - origin).Magnitude)
+                e.hl.Enabled = true
+                e.bg.Enabled = espNames
+                e.bg.MaxDistance = espDist
+                e.txt.Text = "Keks " .. child.Name .. " (" .. d .. "m)"
+            end
+        end
+    end
+
+    for p, e in pairs(espEntries) do
+        if not seen[p] or not p.Parent then
+            pcall(function() e.hl:Destroy() end)
+            pcall(function() e.bg:Destroy() end)
+            espEntries[p] = nil
+        end
+    end
+end
+
+task.spawn(function()
+    while true do
+        task.wait(0.5)
+        if espOn then
+            pcall(updateEsp)
+        end
+    end
+end)
+
+local function cookieKey(obj)
+    return obj.Name
+end
+
+local function snowKey(obj, part)
+    return obj.Name .. "@" .. math.floor(part.Position.X / 40) .. "_" .. math.floor(part.Position.Z / 40)
+end
+
+local states = {
+    Keks = {visited = {}, tries = {}, skipUntil = {}, known = {}, swept = {}, startPos = nil},
+    Schnee = {visited = {}, tries = {}, skipUntil = {}, known = {}, swept = {}, startPos = nil}
+}
+
+local buildState = {tries = {}, skipUntil = {}}
+
+local function resetState(state)
+    state.visited = {}
+    state.tries = {}
+    state.skipUntil = {}
+    state.swept = {}
+end
+
+local function recordKnown(state, pos)
+    table.insert(state.known, pos)
+    if #state.known > 3000 then
+        local trimmed = {}
+        for i = #state.known - 1499, #state.known do
+            table.insert(trimmed, state.known[i])
+        end
+        state.known = trimmed
+    end
+end
+
+local function frontier(state, fallback)
+    local start = state.startPos or fallback
+    local best, bestD = nil, -1
+    for _, p in ipairs(state.known) do
+        local d = (p - start).Magnitude
+        if d > bestD then
+            bestD = d
+            best = p
+        end
+    end
+    return best or fallback
+end
+
+local function nextSearchPoint(state, anchor)
+    local f = frontier(state, anchor)
+    for r = searchStep, searchMax, searchStep do
+        for i = 0, 11 do
+            local ang = (i / 12) * math.pi * 2
+            local x = f.X + math.cos(ang) * r
+            local z = f.Z + math.sin(ang) * r
+            local cell = math.floor(x / searchStep) .. "_" .. math.floor(z / searchStep)
+            if not state.swept[cell] then
+                state.swept[cell] = true
+                return Vector3.new(x, f.Y, z)
+            end
+        end
+    end
+    return nil
+end
+
 local function runSweep(opts)
     local state = states[opts.mode]
     local folder = opts.getFolder()
@@ -535,7 +544,7 @@ local function runSweep(opts)
     local searchFails = 0
 
     while opts.isActive() do
-        while paused and opts.isActive() do task.wait(0.2) end
+        while (paused or building) and opts.isActive() do task.wait(0.2) end
         if not opts.isActive() then break end
 
         part = opts.subject() or part
@@ -569,7 +578,7 @@ local function runSweep(opts)
             notify(opts.label, target.obj.Name .. " (" .. math.floor(target.dist) .. "m) offen " .. #list)
             opts.move(part, target.part.Position, opts.isActive)
             local t0 = os.clock()
-            while opts.isActive() and not paused and os.clock() - t0 < opts.settle() do
+            while opts.isActive() and not paused and not building and os.clock() - t0 < opts.settle() do
                 task.wait(0.05)
             end
             state.visited[target.key] = true
@@ -611,8 +620,15 @@ local function runSweep(opts)
     end
 end
 
+local function stopOthers()
+    farming = false
+    collecting = false
+end
+
 local function startCookies()
     if collecting then return end
+    stopOthers()
+    building = false
     collecting = true
     resetState(states.Keks)
     notify("Kekse", "start - ohne Auto")
@@ -637,6 +653,8 @@ end
 
 local function startFarm()
     if farming then return end
+    stopOthers()
+    building = false
     farming = true
     resetState(states.Schnee)
     notify("Schnee", "start")
@@ -657,6 +675,238 @@ local function startFarm()
         farming = false
         notify("Schnee", "beendet")
     end)
+end
+
+local function slotNames()
+    local list = {"Niemand"}
+    if TycoonsFolder then
+        for _, c in ipairs(TycoonsFolder:GetChildren()) do
+            table.insert(list, c.Name)
+        end
+    end
+    return list
+end
+
+local function ownerMarkers(slot)
+    local names = {}
+    for _, d in ipairs(slot:GetDescendants()) do
+        local n = string.lower(d.Name)
+        if d:IsA("StringValue") and string.find(n, "owner") then
+            table.insert(names, d.Value)
+        elseif d:IsA("ObjectValue") and string.find(n, "owner") and d.Value then
+            table.insert(names, d.Value.Name)
+        elseif d:IsA("StringValue") and string.find(n, "name") and d.Value ~= "" then
+            table.insert(names, d.Value)
+        elseif d:IsA("TextLabel") and d.Text ~= "" then
+            table.insert(names, d.Text)
+        end
+    end
+    return names
+end
+
+local function findMySlot()
+    if not TycoonsFolder then return nil end
+    local me = string.lower(LocalPlayer.Name)
+    local display = string.lower(LocalPlayer.DisplayName)
+
+    for _, slot in ipairs(TycoonsFolder:GetChildren()) do
+        for _, n in ipairs(ownerMarkers(slot)) do
+            local low = string.lower(n)
+            if string.find(low, me, 1, true) or string.find(low, display, 1, true) then
+                return slot.Name
+            end
+        end
+    end
+
+    local root = getRoot()
+    if not root then return nil end
+    local best, bestD = nil, math.huge
+    for _, slot in ipairs(TycoonsFolder:GetChildren()) do
+        local p = partOf(slot)
+        if p then
+            local d = (p.Position - root.Position).Magnitude
+            if d < bestD then
+                bestD = d
+                best = slot.Name
+            end
+        end
+    end
+    return best
+end
+
+local function findPurchases(slot)
+    if not slot then return nil end
+    local keys = {"Purchases", "Purchasables", "Items", "Buyables", "Upgrades"}
+
+    local function deep(container, depth)
+        if depth > 4 then return nil end
+        for _, k in ipairs(keys) do
+            local direct = container:FindFirstChild(k)
+            if direct then return direct end
+        end
+        for _, c in ipairs(container:GetChildren()) do
+            if c:IsA("Model") or c:IsA("Folder") then
+                local r = deep(c, depth + 1)
+                if r then return r end
+            end
+        end
+        return nil
+    end
+
+    local dealer = slot:FindFirstChild("Dealership")
+    local hit = dealer and deep(dealer, 0)
+    if hit then return hit end
+    return deep(slot, 0)
+end
+
+local function findButton(model)
+    local tb = model:FindFirstChild("TycoonButton")
+    if tb then
+        local b = tb:FindFirstChild("Button")
+        if b and b:IsA("BasePart") then return b end
+        local d = tb:FindFirstChildWhichIsA("BasePart", true)
+        if d then return d end
+    end
+    for _, d in ipairs(model:GetDescendants()) do
+        if d:IsA("BasePart") and string.find(string.lower(d.Name), "button") then
+            return d
+        end
+    end
+    return nil
+end
+
+local function isLocked(model)
+    for _, d in ipairs(model:GetDescendants()) do
+        local n = string.lower(d.Name)
+        if n == "locked" or n == "lock" or n == "padlock" then
+            if d:IsA("BoolValue") and d.Value then return true end
+            if d:IsA("BasePart") and d.Transparency < 1 then return true end
+            if d:IsA("Model") or d:IsA("Folder") then return true end
+        end
+    end
+    return false
+end
+
+local function isOwned(model)
+    for _, d in ipairs(model:GetDescendants()) do
+        local n = string.lower(d.Name)
+        if n == "owned" or n == "purchased" or n == "unlocked" or n == "bought" then
+            if d:IsA("BoolValue") and d.Value then return true end
+        end
+    end
+    return false
+end
+
+local function runBuild()
+    local passes = 0
+    local empty = 0
+
+    while building do
+        while paused and building do task.wait(0.2) end
+        if not building then break end
+
+        local root = getRoot()
+        local slot = TycoonsFolder and TycoonsFolder:FindFirstChild(selectedSlot)
+        if not root then
+            notify("Bau", "Charakter fehlt")
+            task.wait(1)
+            continue
+        end
+        if not slot then
+            notify("Bau", "Slot nicht gefunden")
+            task.wait(1)
+            continue
+        end
+
+        local purchases = findPurchases(slot)
+        if not purchases then
+            notify("Bau", "kein Purchases-Ordner")
+            task.wait(1)
+            continue
+        end
+
+        local now = os.clock()
+        local list = {}
+        for _, model in ipairs(purchases:GetChildren()) do
+            if not isOwned(model) and not isLocked(model) then
+                local btn = findButton(model)
+                if btn and (buildState.skipUntil[model.Name] or 0) < now then
+                    table.insert(list, {model = model, btn = btn, dist = (btn.Position - root.Position).Magnitude})
+                end
+            end
+        end
+        table.sort(list, function(a, b) return a.dist < b.dist end)
+
+        if #list == 0 then
+            empty += 1
+            notify("Bau", "nichts offen - scanne weiter (" .. empty .. ")")
+            if empty % 5 == 0 then
+                buildState.skipUntil = {}
+            end
+            task.wait(1)
+        else
+            empty = 0
+            passes += 1
+            notify("Bau", "Durchgang " .. passes .. " - " .. #list .. " offen")
+            for i, t in ipairs(list) do
+                if not building then break end
+                while paused and building do task.wait(0.2) end
+                if t.btn.Parent then
+                    notify("Bau", i .. "/" .. #list .. " - " .. t.model.Name)
+                    tpTo(root, t.btn.Position, function() return building end)
+                    local t0 = os.clock()
+                    while building and not paused and os.clock() - t0 < buildWait do
+                        task.wait(0.05)
+                    end
+                    if not isOwned(t.model) then
+                        buildState.tries[t.model.Name] = (buildState.tries[t.model.Name] or 0) + 1
+                        if buildState.tries[t.model.Name] >= buildRetries then
+                            buildState.skipUntil[t.model.Name] = os.clock() + 20
+                        end
+                    else
+                        buildState.tries[t.model.Name] = 0
+                    end
+                    task.wait(0.1)
+                end
+            end
+        end
+        task.wait(0.2)
+    end
+end
+
+local function startBuild()
+    if building then return end
+    building = true
+    stopOthers()
+    buildState.tries = {}
+    buildState.skipUntil = {}
+    notify("Bau", "start in " .. selectedSlot)
+    task.spawn(function()
+        runBuild()
+        building = false
+        notify("Bau", "beendet")
+    end)
+end
+
+local function approach(part, getTarget)
+    local targetPos = nil
+    local t0 = os.clock()
+    while not targetPos and os.clock() - t0 < 20 and part.Parent do
+        targetPos = getTarget()
+        RunService.Heartbeat:Wait()
+    end
+    if not targetPos then return false end
+    local start = part.Position
+    local up = Vector3.new(start.X, math.max(start.Y, targetPos.Y) + height, start.Z)
+    local over = Vector3.new(targetPos.X, up.Y, targetPos.Z)
+    local down = Vector3.new(targetPos.X, targetPos.Y, targetPos.Z)
+    if not driveTo(part, up, function() return true end) then return false end
+    local live = getTarget() or down
+    over = Vector3.new(live.X, up.Y, live.Z)
+    down = live
+    if not driveTo(part, over, function() return true end) then return false end
+    if not driveTo(part, down, function() return true end) then return false end
+    return true
 end
 
 Tab:CreateParagraph({Title = "Xmas Farm", Content = "Kekse per TP ohne Auto, Schnee per Fahrzeug. ESP zeigt Kekse mit Nummer und Entfernung."})
@@ -767,27 +1017,6 @@ Tab:CreateButton({
     end
 })
 
-local function approach(part, getTarget)
-    local targetPos = nil
-    local t0 = os.clock()
-    while not targetPos and os.clock() - t0 < 20 and part.Parent do
-        targetPos = getTarget()
-        RunService.Heartbeat:Wait()
-    end
-    if not targetPos then return false end
-    local start = part.Position
-    local up = Vector3.new(start.X, math.max(start.Y, targetPos.Y) + height, start.Z)
-    local over = Vector3.new(targetPos.X, up.Y, targetPos.Z)
-    local down = Vector3.new(targetPos.X, targetPos.Y, targetPos.Z)
-    if not driveTo(part, up, function() return true end) then return false end
-    local live = getTarget() or down
-    over = Vector3.new(live.X, up.Y, live.Z)
-    down = live
-    if not driveTo(part, over, function() return true end) then return false end
-    if not driveTo(part, down, function() return true end) then return false end
-    return true
-end
-
 Tab:CreateButton({
     Name = "Zu Spieler und Farm",
     Callback = function()
@@ -891,6 +1120,8 @@ Tab:CreateButton({
     Callback = function()
         resetState(states.Keks)
         resetState(states.Schnee)
+        buildState.tries = {}
+        buildState.skipUntil = {}
         notify("Merker", "geleert")
     end
 })
@@ -907,6 +1138,114 @@ Tab:CreateButton({
         for _ in pairs(espEntries) do n += 1 end
         local root = getRoot()
         notify("Status", "Kekse " .. count(states.Keks) .. " | Schnee " .. count(states.Schnee) .. " | ESP " .. n .. " | Char " .. (root and "da" or "fehlt"))
+    end
+})
+
+TycoonTab:CreateParagraph({Title = "Auto Build", Content = "Erst eigenen Slot suchen, Slot auswaehlen, dann Auto Build an. Arbeitet alle offenen Purchases nach Entfernung ab und scannt dauernd neu."})
+
+local slotDropdown = TycoonTab:CreateDropdown({
+    Name = "Tycoon Slot",
+    Options = slotNames(),
+    CurrentOption = {"Niemand"},
+    Callback = function(opt)
+        selectedSlot = type(opt) == "table" and opt[1] or opt
+    end
+})
+
+TycoonTab:CreateButton({
+    Name = "Slots aktualisieren",
+    Callback = function()
+        pcall(function() slotDropdown:Refresh(slotNames()) end)
+    end
+})
+
+TycoonTab:CreateButton({
+    Name = "Mein Slot suchen",
+    Callback = function()
+        local found = findMySlot()
+        if not found then
+            notify("Slot", "nicht erkannt - selbst waehlen")
+            return
+        end
+        selectedSlot = found
+        pcall(function() slotDropdown:Set(found) end)
+        notify("Slot", "gewaehlt: " .. found)
+    end
+})
+
+TycoonTab:CreateButton({
+    Name = "Zum Tycoon tp",
+    Callback = function()
+        local slot = TycoonsFolder and TycoonsFolder:FindFirstChild(selectedSlot)
+        local root = getRoot()
+        if not slot then
+            notify("Tycoon", "kein Slot gewaehlt")
+            return
+        end
+        if not root then
+            notify("Tycoon", "Charakter fehlt")
+            return
+        end
+        local p = partOf(slot)
+        if not p then
+            notify("Tycoon", "kein Ziel im Slot")
+            return
+        end
+        tpTo(root, p.Position, function() return true end)
+        notify("Tycoon", "hin getp")
+    end
+})
+
+TycoonTab:CreateSlider({
+    Name = "Bau Wartezeit",
+    Range = {0.2, 5},
+    Increment = 0.1,
+    CurrentValue = 1,
+    Callback = function(v) buildWait = v end
+})
+
+TycoonTab:CreateSlider({
+    Name = "Versuche bis Pause",
+    Range = {1, 8},
+    Increment = 1,
+    CurrentValue = 3,
+    Callback = function(v) buildRetries = v end
+})
+
+TycoonTab:CreateToggle({
+    Name = "Auto Build",
+    CurrentValue = false,
+    Callback = function(v)
+        if v then
+            if selectedSlot == "Niemand" then
+                notify("Bau", "erst Slot waehlen")
+                return
+            end
+            startBuild()
+        else
+            building = false
+            notify("Bau", "aus")
+        end
+    end
+})
+
+TycoonTab:CreateButton({
+    Name = "Offene Purchases zaehlen",
+    Callback = function()
+        local slot = TycoonsFolder and TycoonsFolder:FindFirstChild(selectedSlot)
+        local purchases = findPurchases(slot)
+        if not purchases then
+            notify("Bau", "kein Purchases-Ordner")
+            return
+        end
+        local total, offen = 0, 0
+        for _, model in ipairs(purchases:GetChildren()) do
+            total += 1
+            if not isOwned(model) and not isLocked(model) and findButton(model) then
+                offen += 1
+            end
+        end
+        notify("Bau", offen .. " offen / " .. total .. " gesamt")
     end
 })
 
