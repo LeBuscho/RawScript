@@ -25,8 +25,6 @@ local Tab = Window:CreateTab("Main")
 _G.InvisibilityEnabled = false
 _G.InvisibilityClone = nil
 
-local HIDE_OFFSET = CFrame.new(0, -80, 0)
-
 local ANIM_IDS = {
 	idle = "rbxassetid://507766666",
 	walk = "rbxassetid://507777826",
@@ -222,7 +220,8 @@ local function enable()
 		end
 	end
 
-	local hiddenCFrame = startCFrame * HIDE_OFFSET * CFrame.Angles(math.pi, 0, 0)
+	local hiddenPosition = startCFrame.Position + Vector3.new(0, -500, 0)
+	local hiddenCFrame = CFrame.new(hiddenPosition) * CFrame.Angles(math.pi, 0, 0)
 	state.hiddenCFrame = hiddenCFrame
 	root.CFrame = hiddenCFrame
 	root.AssemblyLinearVelocity = Vector3.zero
