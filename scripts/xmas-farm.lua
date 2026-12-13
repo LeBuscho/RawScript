@@ -33,20 +33,23 @@ local requestFn = (syn and syn.request) or (http and http.request) or http_reque
 
 local function httpCall(method, url, body)
     local okr, res = pcall(function()
-        if requestFn then
-            return requestFn({Url = url, Method = method, Headers = HEADERS, Body = body})
-        else
-            if method == "GET" then
-                return {Body = HttpService:GetAsync(url, false, HEADERS), StatusCode = 200}
-            elseif method == "DELETE" then
-                return {Body = HttpService:RequestAsync({Url = url, Method = "DELETE", Headers = HEADERS}).Body, StatusCode = 200}
-            else
-                return {Body = HttpService:PostAsync(url, body or "", Enum.HttpContentType.ApplicationJson, false, HEADERS), StatusCode = 200}
-            end
-        end
+        return HttpService:RequestAsync({
+            Url = url,
+            Method = method,
+            Headers = HEADERS,
+            Body = body
+        })
     end)
     if okr and res then
-        return res.Body, (res.StatusCode or res.Success and 200 or 0)
+        return res.Body, res.StatusCode
+    end
+    if requestFn then
+        local okr2, res2 = pcall(function()
+            return requestFn({Url = url, Method = method, Headers = HEADERS, Body = body})
+        end)
+        if okr2 and res2 then
+            return res2.Body, (res2.StatusCode or 0)
+        end
     end
     return nil, nil
 end
@@ -1085,6 +1088,7 @@ local function approach(part, getTarget)
     return true
 end
 
+-- ================= ZIEL-AUFLÖSUNG (gefixt) =================
 local adminFrozen = {}
 local adminFlung = {}
 
@@ -1098,33 +1102,54 @@ local function claimChar(plr)
     end
 end
 
-local function adminTargets(name)
-    local list = {}
-    local low = string.lower(name or "")
-    if low == "all" or low == "alle" or low == "*" then
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p ~= LocalPlayer and p.Character then table.insert(list, p) end
-        end
-        return list
-    end
-    local hit = nil
+local function targetMatches(p, low, raw)
+    if p == LocalPlayer or low == "" then return false end
+    local n = string.lower(p.Name)
+    local d = string.lower(p.DisplayName or "")
+    if n == low or d == low then return true end
+    if string.find(n, low, 1, true) or string.find(d, low, 1, true) then return true end
+    if tostring(p.UserId) == raw then return true end
+    return false
+end
+
+local function playerDump()
+    local seen = {}
     for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer and string.lower(p.Name) == low then
-            hit = p
-            break
+        if p ~= LocalPlayer then
+            local char = p.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            table.insert(seen, p.Name .. (char and "+" or "-") .. (hum and "h" or ""))
         end
     end
-    if not hit then
+    if #seen == 0 then return "niemand sonst" end
+    return table.concat(seen, ",")
+end
+
+local function adminTargets(name, waitForChar)
+    local raw = tostring(name or "")
+    local low = string.lower(raw)
+    local all = (low == "all" or low == "alle" or low == "*")
+    local list = {}
+    local t0 = os.clock()
+    repeat
+        list = {}
         for _, p in ipairs(Players:GetPlayers()) do
-            if p ~= LocalPlayer and string.find(string.lower(p.Name), low, 1, true) then
-                hit = p
-                break
+            if p ~= LocalPlayer and (all or targetMatches(p, low, raw)) then
+                local char = p.Character
+                if char and not char:FindFirstChildOfClass("Humanoid") then
+                    char = nil
+                end
+                if char or not waitForChar then
+                    table.insert(list, p)
+                end
             end
         end
-    end
-    if hit and hit.Character then table.insert(list, hit) end
+        if #list > 0 or not waitForChar then break end
+        task.wait(0.2)
+    until os.clock() - t0 > 3
     return list
 end
+-- ==========================================================
 
 local function adminRoot(plr)
     local char = plr.Character
@@ -1245,7 +1270,8 @@ local function adminStatus()
             local t = {}
             for p in pairs(adminFlung) do table.insert(t, p) end
             return t
-        end)())
+        end)()) ..
+        " | spieler=" .. playerDump()
 end
 
 local function handleCommand(text)
@@ -1255,6 +1281,11 @@ local function handleCommand(text)
 
     if c == "ping" then
         reply("pong " .. LocalPlayer.Name)
+        return
+    end
+
+    if c == "who" then
+        reply("who " .. playerDump())
         return
     end
 
@@ -1290,9 +1321,10 @@ local function handleCommand(text)
 
     if c == "freeze" or c == "fling" or c == "kill" or c == "bring"
         or c == "unfreeze" or c == "unfling" then
-        local list = adminTargets(arg)
+        local waitForChar = (c ~= "unfreeze" and c ~= "unfling")
+        local list = adminTargets(arg, waitForChar)
         if #list == 0 then
-            reply(c .. " fail " .. tostring(arg))
+            reply(c .. " fail ziel='" .. tostring(arg) .. "' | im server: " .. playerDump())
             return
         end
         local n = 0
@@ -1307,7 +1339,7 @@ local function handleCommand(text)
             end
             if okc then n += 1 end
         end
-        reply(c .. " ok " .. n)
+        reply(c .. " ok " .. n .. "/" .. #list)
         return
     end
 
@@ -1322,10 +1354,10 @@ local function handleCommand(text)
 
     if c == "goto" then
         task.spawn(function()
-            local list = adminTargets(arg)
+            local list = adminTargets(arg, true)
             local target = list[1]
             if not target then
-                reply("goto fail")
+                reply("goto fail ziel='" .. tostring(arg) .. "' | im server: " .. playerDump())
                 return
             end
             local part = getVehiclePart() or getRoot()
@@ -1909,7 +1941,7 @@ if getgenv().XmasFarm then
 end
 
 getgenv().XmasFarm = {
-    version = "1.2-supabase",
+    version = "1.3-supabase",
     alive = true,
     getRoot = getRoot,
     getVehiclePart = getVehiclePart,
@@ -1928,4 +1960,4 @@ getgenv().XmasFarm = {
 }
 
 notify("Xmas Farm", "geladen")
-print("Xmas Farm geladen (Supabase-Bridge aktiv)")
+print("Xmas Farm geladen (Supabase-Bridge aktiv, v1.3)")
