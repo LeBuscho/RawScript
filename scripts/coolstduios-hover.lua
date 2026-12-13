@@ -4,6 +4,8 @@ end
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local VirtualUser = game:GetService("VirtualUser")
+
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
@@ -126,6 +128,7 @@ local dropdown = tab:CreateDropdown({
 local function refresh()
     if selected and not Players:FindFirstChild(selected) then
         selected = nil
+        stopHover()
         restoreCamera()
     end
 
@@ -147,7 +150,7 @@ tab:CreateSlider({
     end,
 })
 
-local function stopHover()
+function stopHover()
     hovering = false
 
     if hoverConn then
@@ -267,6 +270,13 @@ tab:CreateToggle({
     end,
 })
 
+local antiAfkConn = LocalPlayer.Idled:Connect(function()
+    pcall(function()
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new(0, 0))
+    end)
+end)
+
 local playerAddedConn = Players.PlayerAdded:Connect(refresh)
 
 local playerRemovingConn = Players.PlayerRemoving:Connect(function(player)
@@ -298,6 +308,7 @@ tab:CreateButton({
         addedConn:Disconnect()
         playerAddedConn:Disconnect()
         playerRemovingConn:Disconnect()
+        antiAfkConn:Disconnect()
 
         Window:Unload()
     end,
