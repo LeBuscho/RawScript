@@ -9,7 +9,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
-local hoverHeight = 995
+local hoverHeight = 970
 local selected = nil
 local hovering = false
 local autoView = false
@@ -139,7 +139,7 @@ end
 
 tab:CreateSlider({
     name = "Höhe",
-    range = {0, 2000},
+    range = {-80, 975},
     increment = 5,
     suffix = "Studs",
     currentValue = hoverHeight,
