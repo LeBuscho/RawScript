@@ -14,9 +14,59 @@ local RunService = game:GetService("RunService")
 local PathfindingService = game:GetService("PathfindingService")
 local VirtualUser = game:GetService("VirtualUser")
 local CoreGui = game:GetService("CoreGui")
-local TextChatService = game:GetService("TextChatService")
+local HttpService = game:GetService("HttpService")
 local LocalPlayer = Players.LocalPlayer
 local TycoonsFolder = workspace:WaitForChild("Tycoons", 20)
+
+-- ================= SUPABASE BRIDGE =================
+local SUPA_URL = "https://vbxvyrxajrmhpwflpuxb.supabase.co"
+local SUPA_KEY = "sb_publishable_UW20bc7nr-MIePWNJu-OuA_Xu0KhqK_"
+
+local CMD_TABLE = SUPA_URL .. "/rest/v1/xmasbridge"
+local HEADERS = {
+    ["apikey"] = SUPA_KEY,
+    ["Authorization"] = "Bearer " .. SUPA_KEY,
+    ["Content-Type"] = "application/json"
+}
+
+local requestFn = (syn and syn.request) or (http and http.request) or http_request or request
+
+local function httpCall(method, url, body)
+    local okr, res = pcall(function()
+        if requestFn then
+            return requestFn({Url = url, Method = method, Headers = HEADERS, Body = body})
+        else
+            if method == "GET" then
+                return {Body = HttpService:GetAsync(url, false, HEADERS), StatusCode = 200}
+            elseif method == "DELETE" then
+                return {Body = HttpService:RequestAsync({Url = url, Method = "DELETE", Headers = HEADERS}).Body, StatusCode = 200}
+            else
+                return {Body = HttpService:PostAsync(url, body or "", Enum.HttpContentType.ApplicationJson, false, HEADERS), StatusCode = 200}
+            end
+        end
+    end)
+    if okr and res then
+        return res.Body, (res.StatusCode or res.Success and 200 or 0)
+    end
+    return nil, nil
+end
+
+local lastCmdId = nil
+
+local function reply(msg)
+    local id = tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999))
+    httpCall("POST", CMD_TABLE, HttpService:JSONEncode({
+        id = id,
+        role = "reply",
+        payload = {m = msg, from = LocalPlayer.Name}
+    }))
+end
+
+-- beim Start alte Eintraege verwerfen
+task.spawn(function()
+    httpCall("DELETE", CMD_TABLE)
+end)
+-- ===================================================
 
 local function destroyNetworkPause()
     pcall(function()
@@ -1035,36 +1085,6 @@ local function approach(part, getTarget)
     return true
 end
 
-local BRIDGE = "?xf"
-local REPLY = "?xf-r"
-local chatMode = nil
-
-local function sendChat(msg)
-    if chatMode ~= "legacy" then
-        local okc = pcall(function()
-            local ch = TextChatService.TextChannels and TextChatService.TextChannels:FindFirstChild("RBXGeneral")
-            if not ch then error("kein Channel") end
-            ch:SendAsync(msg)
-        end)
-        if okc then
-            chatMode = "text"
-            return true
-        end
-    end
-    local okl = pcall(function()
-        local ev = game:GetService("ReplicatedStorage"):FindFirstChild("DefaultChatSystemChatEvents")
-        local req = ev and ev:FindFirstChild("SayMessageRequest")
-        if not req then error("kein Event") end
-        req:FireServer(msg, "All")
-    end)
-    if okl then chatMode = "legacy" return true end
-    return false
-end
-
-local function reply(msg)
-    sendChat(REPLY .. " " .. msg)
-end
-
 local adminFrozen = {}
 local adminFlung = {}
 
@@ -1229,71 +1249,69 @@ local function adminStatus()
 end
 
 local function handleCommand(text)
-    if string.sub(text, 1, #BRIDGE + 1) ~= BRIDGE .. " " then return end
-    local rest = string.sub(text, #BRIDGE + 2)
-    local cmd, arg = string.match(rest, "^(%S+)%s*(.-)%s*$")
-    if not cmd then return end
-    cmd = string.lower(cmd)
+    local c, arg = string.match(text, "^(%S+)%s*(.-)%s*$")
+    if not c then return end
+    c = string.lower(c)
 
-    if cmd == "ping" then
+    if c == "ping" then
         reply("pong " .. LocalPlayer.Name)
         return
     end
 
-    if cmd == "status" then
+    if c == "status" then
         reply("status " .. adminStatus())
         return
     end
 
-    if cmd == "pause" then
+    if c == "pause" then
         paused = (arg == "on" or arg == "an")
         reply("pause " .. tostring(paused))
         return
     end
 
-    if cmd == "farm" then
+    if c == "farm" then
         if arg == "on" or arg == "an" then startFarm() else farming = false end
         reply("farm " .. tostring(farming))
         return
     end
 
-    if cmd == "keks" then
+    if c == "keks" then
         if arg == "on" or arg == "an" then startCookies() else collecting = false end
         reply("keks " .. tostring(collecting))
         return
     end
 
-    if cmd == "esp" then
+    if c == "esp" then
         espOn = (arg == "on" or arg == "an")
         if espOn then pcall(updateEsp) else clearEsp() end
         reply("esp " .. tostring(espOn))
         return
     end
 
-    if cmd == "freeze" or cmd == "fling" or cmd == "kill" or cmd == "bring"
-        or cmd == "unfreeze" or cmd == "unfling" then
+    if c == "freeze" or c == "fling" or c == "kill" or c == "bring"
+        or c == "unfreeze" or c == "unfling" then
         local list = adminTargets(arg)
         if #list == 0 then
-            reply(cmd .. " fail " .. tostring(arg))
+            reply(c .. " fail " .. tostring(arg))
             return
         end
         local n = 0
         for _, plr in ipairs(list) do
             local okc = false
-            if cmd == "freeze" then okc = adminFreeze(plr)
-            elseif cmd == "unfreeze" then adminUnfreeze(plr) okc = true
-            elseif cmd == "fling" then okc = adminFling(plr)
-            elseif cmd == "unfling" then adminUnfling(plr) okc = true
-            elseif cmd == "kill" then okc = adminKill(plr)
-            elseif cmd == "bring" then okc = adminBring(plr)
+            if c == "freeze" then okc = adminFreeze(plr)
+            elseif c == "unfreeze" then adminUnfreeze(plr) okc = true
+            elseif c == "fling" then okc = adminFling(plr)
+            elseif c == "unfling" then adminUnfling(plr) okc = true
+            elseif c == "kill" then okc = adminKill(plr)
+            elseif c == "bring" then okc = adminBring(plr)
             end
             if okc then n += 1 end
         end
-        reply(cmd .. " ok " .. n)
+        reply(c .. " ok " .. n)
         return
     end
 
-    if cmd == "releaseall" then
+    if c == "releaseall" then
         for plr in pairs(adminFrozen) do adminUnfreeze(plr) end
         for plr in pairs(adminFlung) do adminUnfling(plr) end
         adminFrozen = {}
@@ -1302,7 +1320,7 @@ local function handleCommand(text)
         return
     end
 
-    if cmd == "goto" then
+    if c == "goto" then
         task.spawn(function()
             local list = adminTargets(arg)
             local target = list[1]
@@ -1333,19 +1351,36 @@ local function handleCommand(text)
     end
 end
 
-local function hookChat(plr)
-    plr.Chatted:Connect(function(text)
-        local okc, err = pcall(handleCommand, text)
-        if not okc then
-            reply("err " .. tostring(err))
+-- Befehle per Supabase abholen
+task.spawn(function()
+    while true do
+        task.wait(0.5)
+        local url = CMD_TABLE
+            .. "?role=eq.cmd"
+            .. "&order=created_at.desc"
+            .. "&limit=1"
+            .. "&select=id,payload"
+        local body, code = httpCall("GET", url)
+        if code == 200 and body and body ~= "" and body ~= "[]" then
+            local okd, data = pcall(function() return HttpService:JSONDecode(body) end)
+            if okd and type(data) == "table" and data[1] then
+                local row = data[1]
+                if row.id ~= lastCmdId then
+                    lastCmdId = row.id
+                    local pl = row.payload or {}
+                    if pl.c then
+                        local okx, err = pcall(handleCommand, pl.c)
+                        if not okx then
+                            reply("err " .. tostring(err))
+                        end
+                    end
+                end
+            end
         end
-    end)
-end
+    end
+end)
 
-for _, p in ipairs(Players:GetPlayers()) do hookChat(p) end
-Players.PlayerAdded:Connect(hookChat)
-
-Tab:CreateParagraph({Title = "Xmas Farm", Content = "Kekse per TP ohne Auto, Schnee per Fahrzeug. ESP zeigt Kekse mit Nummer und Entfernung."})
+Tab:CreateParagraph({Title = "Xmas Farm", Content = "Kekse per TP ohne Auto, Schnee per Fahrzeug. ESP zeigt Kekse mit Nummer und Entfernung. Befehle kommen ueber die Supabase-Bridge."})
 
 Tab:CreateSlider({
     Name = "Wartezeit Schnee",
@@ -1874,7 +1909,7 @@ if getgenv().XmasFarm then
 end
 
 getgenv().XmasFarm = {
-    version = "1.1",
+    version = "1.2-supabase",
     alive = true,
     getRoot = getRoot,
     getVehiclePart = getVehiclePart,
@@ -1893,4 +1928,4 @@ getgenv().XmasFarm = {
 }
 
 notify("Xmas Farm", "geladen")
-print("Xmas Farm geladen (Bridge " .. BRIDGE .. " aktiv)")
+print("Xmas Farm geladen (Supabase-Bridge aktiv)")
