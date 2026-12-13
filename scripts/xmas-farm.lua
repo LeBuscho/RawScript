@@ -95,14 +95,15 @@ local buildWait = 1
 local buildRetries = 3
 
 local driveOn = false
-local driveStart = Vector3.new(2938, 799, 2598)
+local driveStart = Vector3.new(2959, 799, 2623)
 local driveEnd = Vector3.new(3125, 799, 3992)
 local driveBase = 60
 local driveAccel = 45
 local driveMax = 450
 local driveStopDist = 60
 local driveBackOffset = 25
-local driveMoveTimeout = 30
+local backLift = 150
+local backLiftExtra = 200
 
 local function notify(t, c)
     pcall(function() Rayfield:Notify({Title = t, Content = tostring(c), Duration = 3}) end)
@@ -900,15 +901,43 @@ local function startBuild()
     end)
 end
 
-local function flingVehicleTo(pos, active)
+local function liftOff(part, active, extra)
+    local boost = extra or backLift
+    if boost <= 0 then return true end
+    local goal = part.Position + Vector3.new(0, boost, 0)
+    return straightDrive(part, goal, active, 8)
+end
+
+local function returnToStart(active)
     local act = active or function() return true end
     local part = getVehiclePart()
     if not part then return nil end
-    requestStream(pos)
+
+    local dir = Vector3.new(driveEnd.X - driveStart.X, 0, driveEnd.Z - driveStart.Z)
+    if dir.Magnitude < 1 then dir = Vector3.new(0, 0, 1) end
+    dir = dir.Unit
+
+    local back = driveStart - dir * driveBackOffset
+    back = back + Vector3.new(math.random(-15, 15), 0, math.random(-15, 15))
+
+    requestStream(back)
     if tpSettle > 0 then task.wait(tpSettle) end
     if not act() then return nil end
+
     pcall(function() part:SetNetworkOwner(LocalPlayer) end)
-    flyTo(part, pos, act)
+
+    liftOff(part, act, backLift)
+
+    local high = Vector3.new(back.X, math.max(part.Position.Y, driveStart.Y + height), back.Z)
+    driveTo(part, high, act)
+
+    local hover = Vector3.new(back.X, driveStart.Y + backLift + backLiftExtra, back.Z)
+    driveTo(part, hover, act)
+
+    flyTo(part, back, act)
+
+    liftOff(part, act, backLiftExtra)
+
     return getVehiclePart() or part
 end
 
@@ -928,9 +957,7 @@ local function runDrive()
             continue
         end
 
-        local back = driveStart - dir * driveBackOffset
-        back = back + Vector3.new(math.random(-15, 15), 0, math.random(-15, 15))
-        local moved = flingVehicleTo(back, function() return driveOn end)
+        local moved = returnToStart(function() return driveOn end)
         if not driveOn then break end
         if moved then
             part = moved
@@ -1376,7 +1403,7 @@ TycoonTab:CreateButton({
 })
 
 local driveOk, driveErr = pcall(function()
-    DriveTab:CreateParagraph({Title = "Auto Drive", Content = "Start und Ziel per Slider setzen, einsteigen, Toggle an. Das Auto wird genau wie beim Schnee Farmen per Flug (Velocity) zum Start gebracht, vorne immer schneller und kurz vor Ziel zurueck."})
+    DriveTab:CreateParagraph({Title = "Auto Drive", Content = "Start und Ziel per Slider setzen, einsteigen, Toggle an. Der Rueckweg zum Start laeuft per Tween-Flug: erst senkrecht hoch, dann ueber den Start und wieder hoch. Danach Vollgas Richtung Ziel."})
 
     local startX, startY, startZ, endX, endY, endZ
 
@@ -1510,6 +1537,22 @@ local driveOk, driveErr = pcall(function()
         Callback = function(v) driveBackOffset = v end
     })
 
+    DriveTab:CreateSlider({
+        Name = "Rueckflug Hoch",
+        Range = {0, 600},
+        Increment = 10,
+        CurrentValue = 150,
+        Callback = function(v) backLift = v end
+    })
+
+    DriveTab:CreateSlider({
+        Name = "Rueckflug Extra Hoch",
+        Range = {0, 600},
+        Increment = 10,
+        CurrentValue = 200,
+        Callback = function(v) backLiftExtra = v end
+    })
+
     DriveTab:CreateToggle({
         Name = "Auto Drive",
         CurrentValue = false,
@@ -1524,12 +1567,12 @@ local driveOk, driveErr = pcall(function()
     })
 
     DriveTab:CreateButton({
-        Name = "Zum Start fliegen",
+        Name = "Zum Start tween (hoch)",
         Callback = function()
             task.spawn(function()
-                local part = flingVehicleTo(driveStart)
+                local part = returnToStart(function() return true end)
                 if part then
-                    notify("Fahren", "am Start")
+                    notify("Fahren", "am Start - hoch gesetzt")
                 else
                     notify("Fahren", "kein Fahrzeug oder nicht erreichbar")
                 end
@@ -1538,15 +1581,20 @@ local driveOk, driveErr = pcall(function()
     })
 
     DriveTab:CreateButton({
-        Name = "Zum Ziel fliegen",
+        Name = "Zum Ziel tween",
         Callback = function()
             task.spawn(function()
-                local part = flingVehicleTo(driveEnd)
-                if part then
-                    notify("Fahren", "am Ziel")
-                else
-                    notify("Fahren", "kein Fahrzeug oder nicht erreichbar")
+                local part = getVehiclePart()
+                if not part then
+                    notify("Fahren", "kein Fahrzeug")
+                    return
                 end
+                requestStream(driveEnd)
+                if tpSettle > 0 then task.wait(tpSettle) end
+                pcall(function() part:SetNetworkOwner(LocalPlayer) end)
+                liftOff(part, function() return true end, backLift)
+                flyTo(part, driveEnd, function() return true end)
+                notify("Fahren", "am Ziel")
             end)
         end
     })
