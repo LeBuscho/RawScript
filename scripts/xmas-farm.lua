@@ -68,11 +68,13 @@ local Window = Rayfield:CreateWindow({
 
 local Tab = Window:CreateTab("Farm")
 local TycoonTab = Window:CreateTab("Tycoon")
+local DriveTab = Window:CreateTab("Fahren")
 
 local farming = false
 local collecting = false
-local paused = false
 local building = false
+local driving = false
+local paused = false
 local selectedPlayer = "Niemand"
 local waitTime = 10
 local cookieWait = 0.25
@@ -91,6 +93,15 @@ local espDist = 900
 local selectedSlot = "Niemand"
 local buildWait = 1
 local buildRetries = 3
+
+local driveOn = false
+local driveStart = Vector3.new(2938, 799, 2598)
+local driveEnd = Vector3.new(3125, 799, 3992)
+local driveBase = 60
+local driveAccel = 45
+local driveMax = 450
+local driveStopDist = 60
+local driveBackOffset = 25
 
 local function notify(t, c)
     pcall(function() Rayfield:Notify({Title = t, Content = tostring(c), Duration = 3}) end)
@@ -158,6 +169,12 @@ local function requestStream(pos)
             LocalPlayer:RequestStreamAroundAsync(pos)
         end
     end)
+end
+
+local function parseVec(text)
+    local x, y, z = string.match(text, "(-?%d+%.?%d*)%s*,%s*(-?%d+%.?%d*)%s*,%s*(-?%d+%.?%d*)")
+    if not x then return nil end
+    return Vector3.new(tonumber(x), tonumber(y), tonumber(z))
 end
 
 local function tpTo(part, targetPos, active)
@@ -544,7 +561,7 @@ local function runSweep(opts)
     local searchFails = 0
 
     while opts.isActive() do
-        while (paused or building) and opts.isActive() do task.wait(0.2) end
+        while (paused or building or driving) and opts.isActive() do task.wait(0.2) end
         if not opts.isActive() then break end
 
         part = opts.subject() or part
@@ -578,7 +595,7 @@ local function runSweep(opts)
             notify(opts.label, target.obj.Name .. " (" .. math.floor(target.dist) .. "m) offen " .. #list)
             opts.move(part, target.part.Position, opts.isActive)
             local t0 = os.clock()
-            while opts.isActive() and not paused and not building and os.clock() - t0 < opts.settle() do
+            while opts.isActive() and not paused and not building and not driving and os.clock() - t0 < opts.settle() do
                 task.wait(0.05)
             end
             state.visited[target.key] = true
@@ -623,12 +640,13 @@ end
 local function stopOthers()
     farming = false
     collecting = false
+    building = false
 end
 
 local function startCookies()
     if collecting then return end
     stopOthers()
-    building = false
+    driving = false
     collecting = true
     resetState(states.Keks)
     notify("Kekse", "start - ohne Auto")
@@ -654,7 +672,7 @@ end
 local function startFarm()
     if farming then return end
     stopOthers()
-    building = false
+    driving = false
     farming = true
     resetState(states.Schnee)
     notify("Schnee", "start")
@@ -695,8 +713,6 @@ local function ownerMarkers(slot)
             table.insert(names, d.Value)
         elseif d:IsA("ObjectValue") and string.find(n, "owner") and d.Value then
             table.insert(names, d.Value.Name)
-        elseif d:IsA("StringValue") and string.find(n, "name") and d.Value ~= "" then
-            table.insert(names, d.Value)
         elseif d:IsA("TextLabel") and d.Text ~= "" then
             table.insert(names, d.Text)
         end
@@ -802,7 +818,7 @@ local function runBuild()
     local empty = 0
 
     while building do
-        while paused and building do task.wait(0.2) end
+        while (paused or driving) and building do task.wait(0.2) end
         if not building then break end
 
         local root = getRoot()
@@ -850,12 +866,12 @@ local function runBuild()
             notify("Bau", "Durchgang " .. passes .. " - " .. #list .. " offen")
             for i, t in ipairs(list) do
                 if not building then break end
-                while paused and building do task.wait(0.2) end
+                while (paused or driving) and building do task.wait(0.2) end
                 if t.btn.Parent then
                     notify("Bau", i .. "/" .. #list .. " - " .. t.model.Name)
                     tpTo(root, t.btn.Position, function() return building end)
                     local t0 = os.clock()
-                    while building and not paused and os.clock() - t0 < buildWait do
+                    while building and not paused and not driving and os.clock() - t0 < buildWait do
                         task.wait(0.05)
                     end
                     if not isOwned(t.model) then
@@ -876,8 +892,9 @@ end
 
 local function startBuild()
     if building then return end
-    building = true
     stopOthers()
+    driving = false
+    building = true
     buildState.tries = {}
     buildState.skipUntil = {}
     notify("Bau", "start in " .. selectedSlot)
@@ -885,6 +902,124 @@ local function startBuild()
         runBuild()
         building = false
         notify("Bau", "beendet")
+    end)
+end
+
+local function tpVehicleTo(pos)
+    local part = getVehiclePart()
+    if not part then return nil end
+    requestStream(pos)
+    task.wait(tpSettle)
+    pcall(function() part:SetNetworkOwner(LocalPlayer) end)
+    pcall(function()
+        part.AssemblyLinearVelocity = Vector3.zero
+        part.AssemblyAngularVelocity = Vector3.zero
+    end)
+    local cf = CFrame.new(pos)
+    pcall(function() part.CFrame = cf end)
+    local root = getRoot()
+    if root then
+        pcall(function()
+            root.CFrame = cf + Vector3.new(0, 3, 0)
+            root.AssemblyLinearVelocity = Vector3.zero
+        end)
+    end
+    task.wait(0.05)
+    pcall(function() part.AssemblyLinearVelocity = Vector3.zero end)
+    return part
+end
+
+local function runDrive()
+    local dir = Vector3.new(driveEnd.X - driveStart.X, 0, driveEnd.Z - driveStart.Z)
+    if dir.Magnitude < 1 then dir = Vector3.new(0, 0, 1) end
+    dir = dir.Unit
+
+    while driveOn do
+        while paused and driveOn do task.wait(0.2) end
+        if not driveOn then break end
+
+        local part = getVehiclePart()
+        if not part then
+            notify("Fahren", "kein Fahrzeug - erst einsteigen")
+            task.wait(1.5)
+            continue
+        end
+
+        local back = driveStart - dir * driveBackOffset
+        back = back + Vector3.new(math.random(-15, 15), 0, math.random(-15, 15))
+        part = tpVehicleTo(back) or part
+        notify("Fahren", "Start erreicht - beschleunige")
+
+        local speed = driveBase
+        local last = os.clock()
+        local laneStart = os.clock()
+        local stuckPos = part.Position
+        local stuckAt = os.clock()
+        local nudges = 0
+
+        while driveOn and part.Parent do
+            if paused then task.wait(0.15) continue end
+            local now = os.clock()
+            local dt = math.max(now - last, 0.001)
+            last = now
+
+            speed = math.min(driveMax, speed + driveAccel * dt)
+
+            local pos = part.Position
+            local fixed = Vector3.new(pos.X, driveStart.Y, pos.Z)
+            local toEnd = (fixed - driveEnd).Magnitude
+            if toEnd < driveStopDist then
+                notify("Fahren", "Ziel erreicht - zurueck")
+                break
+            end
+            if now - laneStart > 45 then
+                notify("Fahren", "Zeitlimit - zurueck")
+                break
+            end
+
+            if (pos - stuckPos).Magnitude < 2.5 then
+                if now - stuckAt > 1.2 then
+                    nudges += 1
+                    if nudges > 8 then
+                        notify("Fahren", "haengt - zurueck")
+                        break
+                    end
+                    local up = Vector3.new(0, 30, 0)
+                    tpVehicleTo(pos + up + dir * 20)
+                    part = getVehiclePart() or part
+                    stuckPos = part.Position
+                    stuckAt = os.clock()
+                end
+            else
+                stuckPos = pos
+                stuckAt = os.clock()
+            end
+
+            local vel = dir * speed + Vector3.new(0, (driveStart.Y - pos.Y) * 4, 0)
+            pcall(function()
+                part.AssemblyLinearVelocity = vel
+                part.AssemblyAngularVelocity = Vector3.zero
+            end)
+            RunService.Heartbeat:Wait()
+        end
+
+        pcall(function()
+            part.AssemblyLinearVelocity = Vector3.zero
+            part.AssemblyAngularVelocity = Vector3.zero
+        end)
+        task.wait(0.15)
+    end
+end
+
+local function startDrive()
+    if driveOn then return end
+    stopOthers()
+    driveOn = true
+    notify("Fahren", "start")
+    task.spawn(function()
+        runDrive()
+        driveOn = false
+        notify("Fahren", "beendet")
     end)
 end
 
@@ -1246,6 +1381,107 @@ TycoonTab:CreateButton({
             end
         end
         notify("Bau", offen .. " offen / " .. total .. " gesamt")
+    end
+})
+
+DriveTab:CreateParagraph({Title = "Auto Drive", Content = "Setzt das Auto auf den Startpunkt, beschleunigt vorne immer weiter und setzt es kurz vor Ziel wieder zurueck. Steuerung: nur einsteigen, Toggle an."})
+
+DriveTab:CreateInput({
+    Name = "Start",
+    CurrentValue = "2938, 799, 2598",
+    Placeholder = "x, y, z",
+    RemoveTextAfterFocusLost = false,
+    Callback = function(text)
+        local v = parseVec(text)
+        if v then driveStart = v end
+    end
+})
+
+DriveTab:CreateInput({
+    Name = "Ziel",
+    CurrentValue = "3125, 799, 3992",
+    Placeholder = "x, y, z",
+    RemoveTextAfterFocusLost = false,
+    Callback = function(text)
+        local v = parseVec(text)
+        if v then driveEnd = v end
+    end
+})
+
+DriveTab:CreateSlider({
+    Name = "Starttempo",
+    Range = {10, 200},
+    Increment = 5,
+    CurrentValue = 60,
+    Callback = function(v) driveBase = v end
+})
+
+DriveTab:CreateSlider({
+    Name = "Beschleunigung",
+    Range = {5, 200},
+    Increment = 5,
+    CurrentValue = 45,
+    Callback = function(v) driveAccel = v end
+})
+
+DriveTab:CreateSlider({
+    Name = "Max Tempo",
+    Range = {100, 900},
+    Increment = 10,
+    CurrentValue = 450,
+    Callback = function(v) driveMax = v end
+})
+
+DriveTab:CreateSlider({
+    Name = "Rueck-TP Abstand",
+    Range = {40, 300},
+    Increment = 10,
+    CurrentValue = 60,
+    Callback = function(v) driveStopDist = v end
+})
+
+DriveTab:CreateSlider({
+    Name = "Start-Versatz",
+    Range = {0, 100},
+    Increment = 5,
+    CurrentValue = 25,
+    Callback = function(v) driveBackOffset = v end
+})
+
+DriveTab:CreateToggle({
+    Name = "Auto Drive",
+    CurrentValue = false,
+    Callback = function(v)
+        if v then
+            startDrive()
+        else
+            driveOn = false
+            notify("Fahren", "aus")
+        end
+    end
+})
+
+DriveTab:CreateButton({
+    Name = "Zum Start tp",
+    Callback = function()
+        local part = tpVehicleTo(driveStart)
+        if part then
+            notify("Fahren", "zum Start getp")
+        else
+            notify("Fahren", "kein Fahrzeug")
+        end
+    end
+})
+
+DriveTab:CreateButton({
+    Name = "Zum Ziel tp",
+    Callback = function()
+        local part = tpVehicleTo(driveEnd)
+        if part then
+            notify("Fahren", "zum Ziel getp")
+        else
+            notify("Fahren", "kein Fahrzeug")
+        end
     end
 })
 
