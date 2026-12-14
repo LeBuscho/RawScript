@@ -1,5 +1,5 @@
 local Hub = {
-    Version = "2.0.0",
+    Version = "2.1.0",
     Connections = {},
     Toggles = {},
     ESPObjects = {},
@@ -29,6 +29,7 @@ local Workspace = game:GetService("Workspace")
 local HttpService = game:GetService("HttpService")
 local CoreGui = game:GetService("CoreGui")
 local VirtualUser = game:GetService("VirtualUser")
+local Lighting = game:GetService("Lighting")
 local LocalPlayer = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
 
@@ -573,6 +574,7 @@ local Tabs = {
     Hover = createTab({ Title = "Hover", Icon = "cloud" }),
     Fly = createTab({ Title = "Fly", Icon = "feather" }),
     Invis = createTab({ Title = "Invisibility", Icon = "eye-off" }),
+    World = createTab({ Title = "World", Icon = "sun" }),
     Settings = createTab({ Title = "Settings", Icon = "settings" }),
 }
 
@@ -645,6 +647,7 @@ Tabs.Dashboard:Button({
     end,
 })
 
+-- ===================== PLAYER TAB =====================
 Tabs.Player:Section({ Title = "Movement" })
 
 Tabs.Player:Slider({
@@ -666,6 +669,47 @@ Tabs.Player:Slider({
         Hub.SavedJumpPower = val
         local hum = getHum()
         if hum then hum.JumpPower = val end
+    end,
+})
+
+Tabs.Player:Button({
+    Title = "WalkSpeed zurücksetzen",
+    Desc = "Setzt die Laufgeschwindigkeit auf Standard (16)",
+    Callback = function()
+        Hub.SavedWalkSpeed = 16
+        local hum = getHum()
+        if hum then hum.WalkSpeed = 16 end
+        notify("Player", "WalkSpeed zurückgesetzt")
+    end,
+})
+
+Tabs.Player:Button({
+    Title = "JumpPower zurücksetzen",
+    Desc = "Setzt die Sprungkraft auf Standard (50)",
+    Callback = function()
+        Hub.SavedJumpPower = 50
+        local hum = getHum()
+        if hum then
+            hum.UseJumpPower = true
+            hum.JumpPower = 50
+        end
+        notify("Player", "JumpPower zurückgesetzt")
+    end,
+})
+
+Tabs.Player:Section({ Title = "Animationen" })
+
+Tabs.Player:Button({
+    Title = "Alle Animationen stoppen",
+    Desc = "Stoppt alle aktuell laufenden Animationen",
+    Callback = function()
+        local hum = getHum()
+        if hum then
+            for _, track in ipairs(hum:GetPlayingAnimationTracks()) do
+                track:Stop()
+            end
+            notify("Animationen", "Alle Animationen gestoppt")
+        end
     end,
 })
 
@@ -792,6 +836,17 @@ Tabs.Player:Toggle({
     end,
 })
 
+-- ===================== TELEPORTS TAB =====================
+Tabs.Teleports:Section({ Title = "Quick Teleports" })
+
+Tabs.Teleports:Button({
+    Title = "Zum Spawn teleportieren",
+    Callback = function()
+        teleportTo(Vector3.new(0, 10, 0))
+        notify("Teleport", "Willkommen am Spawn")
+    end,
+})
+
 Tabs.Teleports:Section({ Title = "Secret Locations" })
 
 local secretNames = {}
@@ -846,6 +901,7 @@ Tabs.Teleports:Button({
     end,
 })
 
+-- ===================== ITEMS TAB =====================
 Tabs.Items:Section({ Title = "Fast Item Duplicator" })
 
 Tabs.Items:Slider({
@@ -1093,6 +1149,7 @@ Tabs.Items:Toggle({
     end,
 })
 
+-- ===================== VEHICLES TAB =====================
 Tabs.Vehicles:Section({ Title = "Car Speed & Handling" })
 
 local function getLocalCar()
@@ -1323,6 +1380,7 @@ Tabs.Vehicles:Button({
     end,
 })
 
+-- ===================== TARGET TAB =====================
 Tabs.Target:Section({ Title = "Zielspieler wählen" })
 
 local PlayerDropdown = Tabs.Target:Dropdown({
@@ -1509,6 +1567,7 @@ Tabs.Target:Button({
     end,
 })
 
+-- ===================== FAMILY TAB =====================
 Tabs.Family:Section({ Title = "Family Controls" })
 
 Tabs.Family:Button({
@@ -1570,6 +1629,7 @@ Tabs.Family:Button({
     end,
 })
 
+-- ===================== HOUSE TAB =====================
 Tabs.House:Section({ Title = "House Security" })
 
 Tabs.House:Button({
@@ -1658,6 +1718,7 @@ Tabs.House:Button({
     end,
 })
 
+-- ===================== VISUALS TAB =====================
 Tabs.Visuals:Section({ Title = "Player ESP" })
 
 local function createChams(player)
@@ -1838,22 +1899,98 @@ Tabs.Visuals:Toggle({
     end,
 })
 
+-- ===================== OUTFITS TAB =====================
 Tabs.Outfits:Section({ Title = "Outfit Stealer" })
 
 Tabs.Outfits:Button({
     Title = "Ziel-Outfit kopieren",
+    Desc = "Kopiert das komplette Outfit des Zielspielers",
     Callback = function()
         if not Hub.TargetPlayer then notify("Outfits", "Erst Ziel wählen") return end
         local tChar = getChar(Hub.TargetPlayer)
         local myChar = getChar()
-        if tChar and myChar then
-            local tHum = tChar:FindFirstChildOfClass("Humanoid")
-            local mHum = myChar:FindFirstChildOfClass("Humanoid")
-            if tHum and mHum then
-                local desc = tHum:GetAppliedDescription()
-                mHum:ApplyDescription(desc)
-                notify("Outfits", "Outfit von " .. Hub.TargetPlayer.Name .. " kopiert")
+        if not tChar or not myChar then
+            notify("Outfits", "Character nicht gefunden")
+            return
+        end
+        local tHum = tChar:FindFirstChildOfClass("Humanoid")
+        if not tHum then
+            notify("Outfits", "Ziel hat keinen Character")
+            return
+        end
+
+        -- Methode 1: Über Brookhavens Avatar-Remote (server-seitig, für alle sichtbar)
+        local descOk = false
+        pcall(function()
+            local desc = tHum:GetAppliedDescription()
+            if Remotes.AvatarUpdate then
+                Remotes.AvatarUpdate:FireServer(desc, false, LocalPlayer)
+                descOk = true
             end
+        end)
+
+        if descOk then
+            notify("Outfits", "Outfit von " .. Hub.TargetPlayer.Name .. " kopiert (Remote)")
+            return
+        end
+
+        -- Methode 2 (Fallback): Klamotten & Accessoires manuell kopieren
+        local copied = 0
+
+        -- Shirt & Pants
+        for _, className in ipairs({"Shirt", "Pants", "ShirtGraphic"}) do
+            local src = tChar:FindFirstChildOfClass(className)
+            local dst = myChar:FindFirstChildOfClass(className)
+            if src then
+                if dst then
+                    dst:Destroy()
+                end
+                local clone = src:Clone()
+                clone.Parent = myChar
+                copied += 1
+            end
+        end
+
+        -- Accessoires (Hüte, Haare, etc.)
+        for _, acc in ipairs(tChar:GetChildren()) do
+            if acc:IsA("Accessory") then
+                local existing = myChar:FindFirstChild(acc.Name)
+                if existing then existing:Destroy() end
+                local clone = acc:Clone()
+                clone.Parent = myChar
+                copied += 1
+            end
+        end
+
+        -- Gesichter (Decal)
+        local tHead = tChar:FindFirstChild("Head")
+        local myHead = myChar:FindFirstChild("Head")
+        if tHead and myHead then
+            local tFace = tHead:FindFirstChild("face")
+            local myFace = myHead:FindFirstChild("face")
+            if tFace and myFace then
+                myFace.Texture = tFace.Texture
+                copied += 1
+            end
+        end
+
+        -- Körperfarben
+        local tBodyColors = tChar:FindFirstChildOfClass("BodyColors")
+        local myBodyColors = myChar:FindFirstChildOfClass("BodyColors")
+        if tBodyColors and myBodyColors then
+            myBodyColors.HeadColor3 = tBodyColors.HeadColor3
+            myBodyColors.TorsoColor3 = tBodyColors.TorsoColor3
+            myBodyColors.LeftArmColor3 = tBodyColors.LeftArmColor3
+            myBodyColors.RightArmColor3 = tBodyColors.RightArmColor3
+            myBodyColors.LeftLegColor3 = tBodyColors.LeftLegColor3
+            myBodyColors.RightLegColor3 = tBodyColors.RightLegColor3
+            copied += 1
+        end
+
+        if copied > 0 then
+            notify("Outfits", string.format("Outfit kopiert (%d Teile, lokal)", copied))
+        else
+            notify("Outfits", "Nichts zu kopieren gefunden")
         end
     end,
 })
@@ -1881,6 +2018,7 @@ for name, outfit in pairs(PRESET_STYLES) do
     })
 end
 
+-- ===================== MUSIC TAB =====================
 Tabs.Music:Section({ Title = "Boombox" })
 
 local customSoundId = "1843559048"
@@ -1944,6 +2082,7 @@ for title, id in pairs(AUDIO_TRACKS) do
     })
 end
 
+-- ===================== HOVER TAB =====================
 local hoverHeight = 970
 local hoverSelected = nil
 local hovering = false
@@ -2087,6 +2226,7 @@ Tabs.Hover:Button({
     end,
 })
 
+-- ===================== FLY TAB =====================
 local MIN_SPEED, MAX_SPEED = 10, 2000
 local flySpeed = 408
 local flying = false
@@ -2248,6 +2388,7 @@ Tabs.Fly:Toggle({
     end,
 })
 
+-- ===================== INVIS TAB =====================
 local ANIM_IDS = {
     idle = "rbxassetid://507766666",
     walk = "rbxassetid://507777826",
@@ -2663,11 +2804,46 @@ Tabs.Invis:ColorPicker({
     end,
 })
 
+-- ===================== WORLD TAB =====================
+Tabs.World:Section({ Title = "Tageszeit" })
+
+Tabs.World:Button({
+    Title = "Tag",
+    Desc = "Stellt die Uhrzeit auf Mittag",
+    Callback = function()
+        Lighting.ClockTime = 14
+        notify("Welt", "Tag eingestellt")
+    end,
+})
+
+Tabs.World:Button({
+    Title = "Nacht",
+    Desc = "Stellt die Uhrzeit auf Mitternacht",
+    Callback = function()
+        Lighting.ClockTime = 0
+        notify("Welt", "Nacht eingestellt")
+    end,
+})
+
+Tabs.World:Section({ Title = "Beleuchtung" })
+
+Tabs.World:Button({
+    Title = "Fullbright",
+    Desc = "Maximale Helligkeit überall",
+    Callback = function()
+        Lighting.Brightness = 3
+        Lighting.Ambient = Color3.new(1, 1, 1)
+        Lighting.OutdoorAmbient = Color3.new(1, 1, 1)
+        notify("Welt", "Fullbright aktiviert")
+    end,
+})
+
+-- ===================== SETTINGS TAB =====================
 Tabs.Settings:Section({ Title = "Info" })
 
 Tabs.Settings:Paragraph({
     Title = "Credits",
-    Desc = "Brookhaven Hub v" .. Hub.Version .. "\nHover & Fly: CoolStudios\nInvisibility & ESP: GeileMeilen",
+    Desc = "Brookhaven Hub v" .. Hub.Version .. "\nHover & Fly: CoolStudios\nInvisibility & ESP: GeileMeilen\nWorld Features: Yugeton Hub",
 })
 
 Tabs.Settings:Section({ Title = "Aktionen" })
