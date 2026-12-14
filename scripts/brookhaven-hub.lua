@@ -1,5 +1,5 @@
 local Hub = {
-    Version = "2.1.0",
+    Version = "2.1.1",
     Connections = {},
     Toggles = {},
     ESPObjects = {},
@@ -647,7 +647,6 @@ Tabs.Dashboard:Button({
     end,
 })
 
--- ===================== PLAYER TAB =====================
 Tabs.Player:Section({ Title = "Movement" })
 
 Tabs.Player:Slider({
@@ -673,18 +672,18 @@ Tabs.Player:Slider({
 })
 
 Tabs.Player:Button({
-    Title = "WalkSpeed zurücksetzen",
+    Title = "WalkSpeed zuruecksetzen",
     Desc = "Setzt die Laufgeschwindigkeit auf Standard (16)",
     Callback = function()
         Hub.SavedWalkSpeed = 16
         local hum = getHum()
         if hum then hum.WalkSpeed = 16 end
-        notify("Player", "WalkSpeed zurückgesetzt")
+        notify("Player", "WalkSpeed zurueckgesetzt")
     end,
 })
 
 Tabs.Player:Button({
-    Title = "JumpPower zurücksetzen",
+    Title = "JumpPower zuruecksetzen",
     Desc = "Setzt die Sprungkraft auf Standard (50)",
     Callback = function()
         Hub.SavedJumpPower = 50
@@ -693,7 +692,7 @@ Tabs.Player:Button({
             hum.UseJumpPower = true
             hum.JumpPower = 50
         end
-        notify("Player", "JumpPower zurückgesetzt")
+        notify("Player", "JumpPower zurueckgesetzt")
     end,
 })
 
@@ -737,7 +736,7 @@ Tabs.Player:Toggle({
 
 Tabs.Player:Toggle({
     Title = "Noclip",
-    Desc = "Durch Wände und Türen laufen",
+    Desc = "Durch Waende und Tueren laufen",
     Value = false,
     Callback = function(state)
         Hub.Toggles.Noclip = state
@@ -779,7 +778,7 @@ Tabs.Player:Toggle({
 
 Tabs.Player:Toggle({
     Title = "Click TP",
-    Desc = "Strg gedrückt halten und klicken zum Teleportieren",
+    Desc = "Strg gedrueckt halten und klicken zum Teleportieren",
     Value = false,
     Callback = function(state)
         Hub.Toggles.ClickTP = state
@@ -836,7 +835,6 @@ Tabs.Player:Toggle({
     end,
 })
 
--- ===================== TELEPORTS TAB =====================
 Tabs.Teleports:Section({ Title = "Quick Teleports" })
 
 Tabs.Teleports:Button({
@@ -855,7 +853,7 @@ table.sort(secretNames)
 
 local selectedSecret = secretNames[1]
 Tabs.Teleports:Dropdown({
-    Title = "Secret auswählen",
+    Title = "Secret auswaehlen",
     Values = secretNames,
     Value = selectedSecret,
     Callback = function(val)
@@ -882,7 +880,7 @@ table.sort(townNames)
 
 local selectedTown = townNames[1]
 Tabs.Teleports:Dropdown({
-    Title = "Ort auswählen",
+    Title = "Ort auswaehlen",
     Values = townNames,
     Value = selectedTown,
     Callback = function(val)
@@ -901,7 +899,6 @@ Tabs.Teleports:Button({
     end,
 })
 
--- ===================== ITEMS TAB =====================
 Tabs.Items:Section({ Title = "Fast Item Duplicator" })
 
 Tabs.Items:Slider({
@@ -952,7 +949,7 @@ Tabs.Items:Button({
                 if first then
                     targetName = first.Name
                 else
-                    notify("Dupe", "Item halten oder aus der Liste wählen")
+                    notify("Dupe", "Item halten oder aus der Liste waehlen")
                     return
                 end
             end
@@ -1114,7 +1111,7 @@ local TRAIL_PROPS = {
 }
 
 Tabs.Items:Dropdown({
-    Title = "Prop für Trail",
+    Title = "Prop fuer Trail",
     Values = TRAIL_PROPS,
     Value = Hub.SelectedProp,
     Callback = function(val)
@@ -1149,7 +1146,6 @@ Tabs.Items:Toggle({
     end,
 })
 
--- ===================== VEHICLES TAB =====================
 Tabs.Vehicles:Section({ Title = "Car Speed & Handling" })
 
 local function getLocalCar()
@@ -1380,8 +1376,7 @@ Tabs.Vehicles:Button({
     end,
 })
 
--- ===================== TARGET TAB =====================
-Tabs.Target:Section({ Title = "Zielspieler wählen" })
+Tabs.Target:Section({ Title = "Zielspieler waehlen" })
 
 local PlayerDropdown = Tabs.Target:Dropdown({
     Title = "Spielerliste",
@@ -1425,7 +1420,7 @@ Tabs.Target:Button({
 Tabs.Target:Button({
     Title = "Goto Player",
     Callback = function()
-        if not Hub.TargetPlayer then notify("Target", "Erst Ziel wählen") return end
+        if not Hub.TargetPlayer then notify("Target", "Erst Ziel waehlen") return end
         local tHRP = getHRP(Hub.TargetPlayer)
         if tHRP then
             teleportTo(tHRP.CFrame * CFrame.new(0, 0, 3))
@@ -1439,7 +1434,7 @@ Tabs.Target:Toggle({
     Value = false,
     Callback = function(state)
         if state then
-            if not Hub.TargetPlayer then notify("Target", "Erst Ziel wählen") return end
+            if not Hub.TargetPlayer then notify("Target", "Erst Ziel waehlen") return end
             local hum = getHum(Hub.TargetPlayer)
             if hum then Camera.CameraSubject = hum end
         else
@@ -1475,7 +1470,7 @@ Tabs.Target:Toggle({
     Callback = function(state)
         Hub.Toggles.Orbit = state
         if state then
-            if not Hub.TargetPlayer then notify("Target", "Erst Ziel wählen") return end
+            if not Hub.TargetPlayer then notify("Target", "Erst Ziel waehlen") return end
             Hub.Connections.Orbit = RunService.RenderStepped:Connect(function(dt)
                 if not Hub.Toggles.Orbit or not Hub.TargetPlayer then return end
                 local tHRP = getHRP(Hub.TargetPlayer)
@@ -1500,7 +1495,7 @@ Tabs.Target:Section({ Title = "Troll Features" })
 Tabs.Target:Button({
     Title = "Bring By Couch",
     Callback = function()
-        if not Hub.TargetPlayer then notify("Target", "Erst Ziel wählen") return end
+        if not Hub.TargetPlayer then notify("Target", "Erst Ziel waehlen") return end
         local tHRP = getHRP(Hub.TargetPlayer)
         local myHRP = getHRP()
         if tHRP and myHRP and Remotes.Props then
@@ -1515,7 +1510,7 @@ Tabs.Target:Button({
 Tabs.Target:Button({
     Title = "Kill / Void By Couch",
     Callback = function()
-        if not Hub.TargetPlayer then notify("Target", "Erst Ziel wählen") return end
+        if not Hub.TargetPlayer then notify("Target", "Erst Ziel waehlen") return end
         local tHRP = getHRP(Hub.TargetPlayer)
         if tHRP and Remotes.Props then
             Remotes.Props:FireServer("Couch", tHRP.CFrame * CFrame.new(0, -1, 0))
@@ -1529,7 +1524,7 @@ Tabs.Target:Button({
 Tabs.Target:Button({
     Title = "Kill By Car",
     Callback = function()
-        if not Hub.TargetPlayer then notify("Target", "Erst Ziel wählen") return end
+        if not Hub.TargetPlayer then notify("Target", "Erst Ziel waehlen") return end
         local tHRP = getHRP(Hub.TargetPlayer)
         local car, seat = getLocalCar()
         local root = car and (car.PrimaryPart or seat)
@@ -1546,7 +1541,7 @@ Tabs.Target:Button({
 Tabs.Target:Button({
     Title = "Fling Target Player",
     Callback = function()
-        if not Hub.TargetPlayer then notify("Target", "Erst Ziel wählen") return end
+        if not Hub.TargetPlayer then notify("Target", "Erst Ziel waehlen") return end
         local tHRP = getHRP(Hub.TargetPlayer)
         local myHRP = getHRP()
         if tHRP and myHRP then
@@ -1567,7 +1562,6 @@ Tabs.Target:Button({
     end,
 })
 
--- ===================== FAMILY TAB =====================
 Tabs.Family:Section({ Title = "Family Controls" })
 
 Tabs.Family:Button({
@@ -1620,16 +1614,15 @@ Tabs.Family:Button({
 })
 
 Tabs.Family:Button({
-    Title = "Baby löschen",
+    Title = "Baby loeschen",
     Callback = function()
         if Remotes.BabyFollow then
             Remotes.BabyFollow:FireServer("DeleteFollowCharacter")
-            notify("Baby", "Baby gelöscht")
+            notify("Baby", "Baby geloescht")
         end
     end,
 })
 
--- ===================== HOUSE TAB =====================
 Tabs.House:Section({ Title = "House Security" })
 
 Tabs.House:Button({
@@ -1718,7 +1711,6 @@ Tabs.House:Button({
     end,
 })
 
--- ===================== VISUALS TAB =====================
 Tabs.Visuals:Section({ Title = "Player ESP" })
 
 local function createChams(player)
@@ -1899,98 +1891,95 @@ Tabs.Visuals:Toggle({
     end,
 })
 
--- ===================== OUTFITS TAB =====================
 Tabs.Outfits:Section({ Title = "Outfit Stealer" })
 
 Tabs.Outfits:Button({
     Title = "Ziel-Outfit kopieren",
     Desc = "Kopiert das komplette Outfit des Zielspielers",
     Callback = function()
-        if not Hub.TargetPlayer then notify("Outfits", "Erst Ziel wählen") return end
-        local tChar = getChar(Hub.TargetPlayer)
-        local myChar = getChar()
-        if not tChar or not myChar then
-            notify("Outfits", "Character nicht gefunden")
-            return
-        end
-        local tHum = tChar:FindFirstChildOfClass("Humanoid")
-        if not tHum then
-            notify("Outfits", "Ziel hat keinen Character")
-            return
-        end
+        local ok, msg = pcall(function()
+            if not Hub.TargetPlayer then
+                return "Erst Ziel waehlen"
+            end
+            local tChar = Hub.TargetPlayer.Character
+            local myChar = LocalPlayer.Character
+            if not tChar or not myChar then
+                return "Character nicht gefunden"
+            end
 
-        -- Methode 1: Über Brookhavens Avatar-Remote (server-seitig, für alle sichtbar)
-        local descOk = false
-        pcall(function()
-            local desc = tHum:GetAppliedDescription()
-            if Remotes.AvatarUpdate then
-                Remotes.AvatarUpdate:FireServer(desc, false, LocalPlayer)
-                descOk = true
+            -- Methode 1: Brookhavens Avatar-Remote (serverseitig)
+            local usedRemote = false
+            pcall(function()
+                local tHum = tChar:FindFirstChildOfClass("Humanoid")
+                local remote = Remotes.AvatarUpdate
+                if tHum and remote then
+                    local desc = tHum:GetAppliedDescription()
+                    remote:FireServer(desc)
+                    usedRemote = true
+                end
+            end)
+
+            if usedRemote then
+                return "Outfit kopiert (Remote)"
+            end
+
+            -- Methode 2 (Fallback): Klamotten & Accessoires klonen (lokal)
+            local copied = 0
+            for _, className in ipairs({ "Shirt", "Pants", "ShirtGraphic" }) do
+                local src = tChar:FindFirstChildOfClass(className)
+                if src then
+                    local dst = myChar:FindFirstChildOfClass(className)
+                    if dst then dst:Destroy() end
+                    local clone = src:Clone()
+                    clone.Parent = myChar
+                    copied = copied + 1
+                end
+            end
+
+            for _, acc in ipairs(tChar:GetChildren()) do
+                if acc:IsA("Accessory") then
+                    local existing = myChar:FindFirstChild(acc.Name)
+                    if existing then existing:Destroy() end
+                    local clone = acc:Clone()
+                    clone.Parent = myChar
+                    copied = copied + 1
+                end
+            end
+
+            local tHead = tChar:FindFirstChild("Head")
+            local myHead = myChar:FindFirstChild("Head")
+            if tHead and myHead then
+                local tFace = tHead:FindFirstChild("face")
+                local myFace = myHead:FindFirstChild("face")
+                if tFace and myFace then
+                    myFace.Texture = tFace.Texture
+                    copied = copied + 1
+                end
+            end
+
+            local tBC = tChar:FindFirstChildOfClass("BodyColors")
+            local mBC = myChar:FindFirstChildOfClass("BodyColors")
+            if tBC and mBC then
+                mBC.HeadColor3 = tBC.HeadColor3
+                mBC.TorsoColor3 = tBC.TorsoColor3
+                mBC.LeftArmColor3 = tBC.LeftArmColor3
+                mBC.RightArmColor3 = tBC.RightArmColor3
+                mBC.LeftLegColor3 = tBC.LeftLegColor3
+                mBC.RightLegColor3 = tBC.RightLegColor3
+                copied = copied + 1
+            end
+
+            if copied > 0 then
+                return "Outfit kopiert (" .. copied .. " Teile, lokal)"
+            else
+                return "Nichts zu kopieren gefunden"
             end
         end)
 
-        if descOk then
-            notify("Outfits", "Outfit von " .. Hub.TargetPlayer.Name .. " kopiert (Remote)")
-            return
-        end
-
-        -- Methode 2 (Fallback): Klamotten & Accessoires manuell kopieren
-        local copied = 0
-
-        -- Shirt & Pants
-        for _, className in ipairs({"Shirt", "Pants", "ShirtGraphic"}) do
-            local src = tChar:FindFirstChildOfClass(className)
-            local dst = myChar:FindFirstChildOfClass(className)
-            if src then
-                if dst then
-                    dst:Destroy()
-                end
-                local clone = src:Clone()
-                clone.Parent = myChar
-                copied += 1
-            end
-        end
-
-        -- Accessoires (Hüte, Haare, etc.)
-        for _, acc in ipairs(tChar:GetChildren()) do
-            if acc:IsA("Accessory") then
-                local existing = myChar:FindFirstChild(acc.Name)
-                if existing then existing:Destroy() end
-                local clone = acc:Clone()
-                clone.Parent = myChar
-                copied += 1
-            end
-        end
-
-        -- Gesichter (Decal)
-        local tHead = tChar:FindFirstChild("Head")
-        local myHead = myChar:FindFirstChild("Head")
-        if tHead and myHead then
-            local tFace = tHead:FindFirstChild("face")
-            local myFace = myHead:FindFirstChild("face")
-            if tFace and myFace then
-                myFace.Texture = tFace.Texture
-                copied += 1
-            end
-        end
-
-        -- Körperfarben
-        local tBodyColors = tChar:FindFirstChildOfClass("BodyColors")
-        local myBodyColors = myChar:FindFirstChildOfClass("BodyColors")
-        if tBodyColors and myBodyColors then
-            myBodyColors.HeadColor3 = tBodyColors.HeadColor3
-            myBodyColors.TorsoColor3 = tBodyColors.TorsoColor3
-            myBodyColors.LeftArmColor3 = tBodyColors.LeftArmColor3
-            myBodyColors.RightArmColor3 = tBodyColors.RightArmColor3
-            myBodyColors.LeftLegColor3 = tBodyColors.LeftLegColor3
-            myBodyColors.RightLegColor3 = tBodyColors.RightLegColor3
-            copied += 1
-        end
-
-        if copied > 0 then
-            notify("Outfits", string.format("Outfit kopiert (%d Teile, lokal)", copied))
+        if ok then
+            notify("Outfits", msg)
         else
-            notify("Outfits", "Nichts zu kopieren gefunden")
+            notify("Outfits", "Outfit-Kopie fehlgeschlagen: " .. tostring(msg))
         end
     end,
 })
@@ -2018,7 +2007,6 @@ for name, outfit in pairs(PRESET_STYLES) do
     })
 end
 
--- ===================== MUSIC TAB =====================
 Tabs.Music:Section({ Title = "Boombox" })
 
 local customSoundId = "1843559048"
@@ -2035,7 +2023,7 @@ Tabs.Music:Button({
     Title = "Musik abspielen",
     Callback = function()
         local id = tonumber(customSoundId)
-        if not id then notify("Music", "Ungültige Song ID") return end
+        if not id then notify("Music", "Ungueltige Song ID") return end
         local hrp = getHRP()
         if not hrp then return end
         local sound = hrp:FindFirstChild("Hub_Music") or Instance.new("Sound")
@@ -2082,7 +2070,6 @@ for title, id in pairs(AUDIO_TRACKS) do
     })
 end
 
--- ===================== HOVER TAB =====================
 local hoverHeight = 970
 local hoverSelected = nil
 local hovering = false
@@ -2183,7 +2170,7 @@ HoverDropdown = Tabs.Hover:Dropdown({
 })
 
 Tabs.Hover:Slider({
-    Title = "Höhe (Studs)",
+    Title = "Hoehe (Studs)",
     Range = { -80, 975 },
     Increment = 5,
     Value = hoverHeight,
@@ -2197,7 +2184,7 @@ Tabs.Hover:Toggle({
     Value = false,
     Callback = function(value)
         if value then
-            if not hoverSelected then notify("Auto View", "Erst Spieler wählen") return end
+            if not hoverSelected then notify("Auto View", "Erst Spieler waehlen") return end
             startView()
         else
             restoreCamera()
@@ -2206,11 +2193,11 @@ Tabs.Hover:Toggle({
 })
 
 Tabs.Hover:Toggle({
-    Title = "Über Spieler schweben",
+    Title = "Ueber Spieler schweben",
     Value = false,
     Callback = function(value)
         if value then
-            if not hoverSelected then notify("Hover", "Erst Spieler wählen") return end
+            if not hoverSelected then notify("Hover", "Erst Spieler waehlen") return end
             startHover()
         else
             stopHover()
@@ -2219,14 +2206,13 @@ Tabs.Hover:Toggle({
 })
 
 Tabs.Hover:Button({
-    Title = "Hover stoppen & Kamera zurücksetzen",
+    Title = "Hover stoppen & Kamera zuruecksetzen",
     Callback = function()
         stopHover()
         restoreCamera()
     end,
 })
 
--- ===================== FLY TAB =====================
 local MIN_SPEED, MAX_SPEED = 10, 2000
 local flySpeed = 408
 local flying = false
@@ -2388,7 +2374,6 @@ Tabs.Fly:Toggle({
     end,
 })
 
--- ===================== INVIS TAB =====================
 local ANIM_IDS = {
     idle = "rbxassetid://507766666",
     walk = "rbxassetid://507777826",
@@ -2804,7 +2789,6 @@ Tabs.Invis:ColorPicker({
     end,
 })
 
--- ===================== WORLD TAB =====================
 Tabs.World:Section({ Title = "Tageszeit" })
 
 Tabs.World:Button({
@@ -2829,7 +2813,7 @@ Tabs.World:Section({ Title = "Beleuchtung" })
 
 Tabs.World:Button({
     Title = "Fullbright",
-    Desc = "Maximale Helligkeit überall",
+    Desc = "Maximale Helligkeit ueberall",
     Callback = function()
         Lighting.Brightness = 3
         Lighting.Ambient = Color3.new(1, 1, 1)
@@ -2838,7 +2822,6 @@ Tabs.World:Button({
     end,
 })
 
--- ===================== SETTINGS TAB =====================
 Tabs.Settings:Section({ Title = "Info" })
 
 Tabs.Settings:Paragraph({
@@ -2862,7 +2845,7 @@ Tabs.Settings:Button({
 
 Tabs.Settings:Button({
     Title = "Unload",
-    Desc = "Entfernt alle Verbindungen und schließt das Menü",
+    Desc = "Entfernt alle Verbindungen und schliesst das Menue",
     Callback = function()
         stopHover()
         restoreCamera()
