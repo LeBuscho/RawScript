@@ -42,39 +42,43 @@ for _, p in ipairs({CoreGui, (gethui and gethui())}) do
     end
 end
 
+local function requestFunc(...)
+    if type(request) == "function" then return request(...) end
+    if type(http_request) == "function" then return http_request(...) end
+    if type(syn) == "table" and type(syn.request) == "function" then return syn.request(...) end
+    if type(http) == "table" and type(http.request) == "function" then return http.request(...) end
+    return nil
+end
+
 local function loadRayfield()
     local endpoints = {
-        "https://github.com/SiriusSoftwareLtd/rayfield-gen2/releases/download/1.2.6/bundled.luau",
-        "https://github.com/SiriusSoftwareLtd/rayfield-gen2/releases/latest/download/bundled.luau",
         "https://sirius.menu/gen2",
+        "https://github.com/SiriusSoftwareLtd/rayfield-gen2/releases/latest/download/bundled.luau",
+        "https://github.com/SiriusSoftwareLtd/rayfield-gen2/releases/download/1.2.6/bundled.luau",
+        "https://raw.githubusercontent.com/SiriusSoftwareLtd/rayfield-gen2/main/bundled.luau",
     }
-
-    local req = (type(request) == "function" and request)
-        or (type(http_request) == "function" and http_request)
-        or (type(syn) == "table" and type(syn.request) == "function" and syn.request)
-        or (type(http) == "table" and type(http.request) == "function" and http.request)
 
     for _, url in ipairs(endpoints) do
         local src = nil
         local ok, res = pcall(function() return game:HttpGet(url) end)
-        if ok and type(res) == "string" and #res > 50000 then
+        if ok and type(res) == "string" and #res > 1000 then
             src = res
-        elseif req then
-            local ok2, res2 = pcall(req, { Url = url, Method = "GET" })
-            if ok2 and type(res2) == "table" and res2.StatusCode == 200 and type(res2.Body) == "string" and #res2.Body > 50000 then
+        end
+        if not src and requestFunc then
+            local ok2, res2 = pcall(requestFunc, { Url = url, Method = "GET" })
+            if ok2 and type(res2) == "table" and type(res2.Body) == "string" and #res2.Body > 1000 then
                 src = res2.Body
             end
         end
-
         if src then
             local loadOk, lib = pcall(function() return loadstring(src)() end)
-            if loadOk and lib and type(lib.CreateWindow) == "function" then
+            if loadOk and type(lib) == "table" and type(lib.CreateWindow) == "function" then
                 return lib
             end
         end
     end
 
-    error("UI-Provider nicht erreichbar", 0)
+    error("Rayfield Gen2 konnte nicht geladen werden", 0)
 end
 
 local Rayfield = loadRayfield()
@@ -107,15 +111,25 @@ local Remotes = setmetatable({}, {
 })
 
 local function notify(title, content, duration)
+    local done = false
+    local data = {
+        Title = title or "Brookhaven Hub",
+        Content = content or "",
+        Duration = duration or 2.5,
+    }
     pcall(function()
         if Window and Window.Notify then
-            Window:Notify({
-                Title = title or "Brookhaven Hub",
-                Content = content or "",
-                Duration = duration or 2.5,
-            })
+            Window:Notify(data)
+            done = true
         end
     end)
+    if not done then
+        pcall(function()
+            if Rayfield and Rayfield.Notify then
+                Rayfield:Notify(data)
+            end
+        end)
+    end
 end
 
 local function getPlayerList()
@@ -197,7 +211,7 @@ end
 local function equipToolByName(name, count)
     count = count or 1
     if Remotes.Tool then
-        for i = 1, count do
+        for _ = 1, count do
             task.spawn(function()
                 pcall(function()
                     Remotes.Tool:InvokeServer("PickingTools", name)
@@ -287,16 +301,37 @@ local ALL_GAME_TOOLS = {
     "Wheelchair", "Whip", "Winchester", "WineGlass", "Wrench", "YummyBread"
 }
 
-Window = Rayfield:CreateWindow({
-    Name = "Brookhaven Hub",
-    Subtitle = "v" .. Hub.Version .. " | by CoolStudios",
-    Theme = "amethyst",
-    sidebarLayout = true,
-    sidebarConfig = {
-        minimized = false,
-        toggleKeybind = Enum.KeyCode.LeftAlt,
-    },
-})
+local function createWindowSafe()
+    local configs = {
+        {
+            Name = "Brookhaven Hub",
+            Subtitle = "v" .. Hub.Version .. " | by CoolStudios",
+            Theme = "Amethyst",
+            sidebarLayout = true,
+            sidebarConfig = {
+                minimized = false,
+                toggleKeybind = Enum.KeyCode.LeftAlt,
+            },
+        },
+        {
+            Name = "Brookhaven Hub",
+            Subtitle = "v" .. Hub.Version .. " | by CoolStudios",
+            Theme = "Amethyst",
+        },
+        {
+            Name = "Brookhaven Hub",
+        },
+    }
+    for _, cfg in ipairs(configs) do
+        local ok, win = pcall(function() return Rayfield:CreateWindow(cfg) end)
+        if ok and win then
+            return win
+        end
+    end
+    error("Rayfield Window konnte nicht erstellt werden", 0)
+end
+
+Window = createWindowSafe()
 
 if Window and not Window.Destroy then
     Window.Destroy = function(self)
@@ -321,26 +356,26 @@ local function wrapTab(rawTab)
     function wrapped:Toggle(props)
         props = props or {}
         local defVal = false
-        if props.Value ~= nil then
+        if type(props.Value) == "boolean" then
             defVal = props.Value
-        elseif props.Default ~= nil then
+        elseif type(props.Default) == "boolean" then
             defVal = props.Default
+        elseif type(props.CurrentValue) == "boolean" then
+            defVal = props.CurrentValue
         end
         local ctrl = rawTab:CreateToggle({
             Name = props.Title or props.Name or "Toggle",
             Description = props.Desc or props.Description,
             Value = defVal,
+            CurrentValue = defVal,
             Callback = props.Callback,
         })
         if ctrl and not ctrl.Set then
             function ctrl:Set(val, skipCallback)
-                if typeof(val) ~= "boolean" then
+                if type(val) ~= "boolean" then
                     val = not not val
                 end
                 self.value = val
-                if self._animateIndicator then
-                    pcall(function() self:_animateIndicator() end)
-                end
                 if not skipCallback and self.callback then
                     pcall(function() self.callback(self.value) end)
                 end
@@ -354,20 +389,42 @@ local function wrapTab(rawTab)
 
     function wrapped:Slider(props)
         props = props or {}
-        local minVal = (props.Value and props.Value.Min) or (props.Range and props.Range[1]) or 0
-        local maxVal = (props.Value and props.Value.Max) or (props.Range and props.Range[2]) or 100
-        local defVal = (props.Value and props.Value.Default) or (props.Default ~= nil and props.Default) or (typeof(props.Value) == "number" and props.Value) or minVal
+        local minVal = 0
+        local maxVal = 100
+        local defVal
         local stepVal = props.Step or props.Increment or 1
+        if type(props.Range) == "table" then
+            minVal = tonumber(props.Range[1]) or 0
+            maxVal = tonumber(props.Range[2]) or 100
+        elseif type(props.Value) == "table" then
+            minVal = tonumber(props.Value.Min) or tonumber(props.Value[1]) or 0
+            maxVal = tonumber(props.Value.Max) or tonumber(props.Value[2]) or 100
+            defVal = tonumber(props.Value.Default)
+        end
+        if defVal == nil and type(props.Value) == "number" then
+            defVal = props.Value
+        end
+        if defVal == nil then
+            defVal = tonumber(props.Default) or tonumber(props.CurrentValue) or minVal
+        end
         local ctrl = rawTab:CreateSlider({
             Name = props.Title or props.Name or "Slider",
             Description = props.Desc or props.Description,
             Range = { minVal, maxVal },
             Increment = stepVal,
             Value = defVal,
+            CurrentValue = defVal,
             Callback = props.Callback,
         })
-        if ctrl and not ctrl.SetValue then
-            ctrl.SetValue = ctrl.Set
+        if ctrl then
+            if not ctrl.Set then
+                function ctrl:Set(val)
+                    self.value = tonumber(val) or minVal
+                end
+            end
+            if not ctrl.SetValue then
+                ctrl.SetValue = ctrl.Set
+            end
         end
         return ctrl
     end
@@ -379,11 +436,18 @@ local function wrapTab(rawTab)
         if defVal == nil then
             defVal = props.Default
         end
+        if defVal == nil then
+            defVal = props.CurrentOption
+        end
+        if defVal == nil and type(opts) == "table" and opts[1] ~= nil then
+            defVal = opts[1]
+        end
         local ctrl = rawTab:CreateDropdown({
             Name = props.Title or props.Name or "Dropdown",
             Description = props.Desc or props.Description,
-            Options = opts,
+            Options = type(opts) == "table" and opts or {},
             Value = defVal,
+            CurrentOption = defVal,
             MultiSelect = props.MultiSelect or false,
             Callback = props.Callback,
         })
@@ -394,6 +458,11 @@ local function wrapTab(rawTab)
             if not ctrl.SetValue then
                 ctrl.SetValue = ctrl.Set
             end
+            if not ctrl.Refresh and ctrl.Clear then
+                ctrl.Refresh = function(self, newOptions)
+                    pcall(function() self:Clear() end)
+                end
+            end
         end
         return ctrl
     end
@@ -402,36 +471,61 @@ local function wrapTab(rawTab)
         props = props or {}
         return rawTab:CreateInput({
             Name = props.Title or props.Name or "Input",
-            Placeholder = props.Placeholder or "",
+            Placeholder = props.Placeholder or props.PlaceholderText or "",
             Numeric = props.Numeric or false,
             Value = props.Value or props.Default or "",
+            CurrentValue = props.Value or props.Default or "",
             Callback = props.Callback,
         })
     end
 
     function wrapped:Section(props)
         props = props or {}
-        return rawTab:CreateSection({
-            Name = props.Title or props.Name or "Section",
-        })
+        local ok, ctrl = pcall(function()
+            return rawTab:CreateSection({
+                Name = props.Title or props.Name or "Section",
+            })
+        end)
+        if not ok then
+            pcall(function()
+                rawTab:CreateSection(props.Title or props.Name or "Section")
+            end)
+        end
+        return ctrl
     end
 
     function wrapped:Paragraph(props)
         props = props or {}
-        local ctrl = rawTab:CreateText({
-            Name = props.Title or props.Name or "",
-            Text = props.Desc or props.Text or props.Content or "",
-        })
-        if ctrl then
-            if not ctrl.SetDesc then
-                ctrl.SetDesc = function(self, desc)
-                    if self.Set then
-                        pcall(function() self:Set(tostring(desc or "")) end)
-                    end
-                end
+        local name = props.Title or props.Name or ""
+        local text = props.Desc or props.Text or props.Content or ""
+        local ok, ctrl = pcall(function()
+            return rawTab:CreateText({
+                Name = name,
+                Text = text,
+            })
+        end)
+        if not ok or not ctrl then
+            ok, ctrl = pcall(function()
+                return rawTab:CreateParagraph({
+                    Title = name,
+                    Content = text,
+                })
+            end)
+        end
+        if ctrl and not ctrl.SetDesc then
+            ctrl.SetDesc = function(self, desc)
+                pcall(function() self:Set(tostring(desc or "")) end)
             end
         end
         return ctrl
+    end
+
+    function wrapped:ColorPicker(props)
+        props = props or {}
+        if type(rawTab.CreateColorPicker) == "function" then
+            return rawTab:CreateColorPicker(props)
+        end
+        return nil
     end
 
     function wrapped:Select()
@@ -445,10 +539,18 @@ local function wrapTab(rawTab)
 end
 
 local function createTab(props)
-    local raw = Window:CreateTab({
-        Name = props.Title or props.Name or "Tab",
-        Icon = props.Icon or props.icon,
-    })
+    local raw
+    local ok = pcall(function()
+        raw = Window:CreateTab({
+            Name = props.Title or props.Name or "Tab",
+            Icon = props.Icon or props.icon,
+        })
+    end)
+    if not ok or not raw then
+        pcall(function()
+            raw = Window:CreateTab(props.Title or props.Name or "Tab", props.Icon)
+        end)
+    end
     return wrapTab(raw)
 end
 
@@ -501,7 +603,6 @@ local StatsCard = Tabs.Dashboard:Paragraph({
 
 task.spawn(function()
     while task.wait(2.5) do
-        if not Window then break end
         local ok, text = pcall(function()
             local ping = math.floor(game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValueString():match("%d+") or 0)
             local fps = math.floor(Workspace:GetRealPhysicsFPS())
@@ -509,7 +610,7 @@ task.spawn(function()
             return string.format("Players: %d/32  |  Ping: %d ms  |  FPS: %d", players, ping, fps)
         end)
         if ok and text and StatsCard then
-            StatsCard:SetDesc(text)
+            pcall(function() StatsCard:SetDesc(text) end)
         end
     end
 end)
@@ -684,7 +785,8 @@ Tabs.Player:Toggle({
                 Hub.Connections.FreeCam:Disconnect()
                 Hub.Connections.FreeCam = nil
             end
-            if hrp then hrp.Anchored = false end
+            local hrpNow = getHRP()
+            if hrpNow then hrpNow.Anchored = false end
             Camera.CameraType = Enum.CameraType.Custom
         end
     end,
@@ -800,7 +902,7 @@ Tabs.Items:Button({
             end
         end
 
-        for i = 1, Hub.DupeAmount do
+        for _ = 1, Hub.DupeAmount do
             task.spawn(function()
                 pcall(function()
                     Remotes.Tool:InvokeServer("PickingTools", targetName)
@@ -839,7 +941,7 @@ Tabs.Items:Button({
         end
 
         for _, name in ipairs(found) do
-            for i = 1, math.min(Hub.DupeAmount, 25) do
+            for _ = 1, math.min(Hub.DupeAmount, 25) do
                 task.spawn(function()
                     pcall(function()
                         Remotes.Tool:InvokeServer("PickingTools", name)
@@ -1237,7 +1339,9 @@ local function refreshPlayerListDropdown()
         local list = getPlayerList()
         local current = Hub.TargetPlayer and Hub.TargetPlayer.Name or "None"
         if not table.find(list, current) then current = "None" end
-        PlayerDropdown:Refresh(list, current)
+        if PlayerDropdown and PlayerDropdown.Refresh then
+            PlayerDropdown:Refresh(list, current)
+        end
     end)
 end
 
@@ -1393,7 +1497,7 @@ Tabs.Target:Button({
                 bv.MaxTorque = Vector3.new(1e9, 1e9, 1e9)
                 bv.AngularVelocity = Vector3.new(0, 99999, 0)
                 bv.Parent = myHRP
-                for i = 1, 20 do
+                for _ = 1, 20 do
                     if not tHRP.Parent then break end
                     myHRP.CFrame = tHRP.CFrame * CFrame.new(math.random(-2, 2), 0, math.random(-2, 2))
                     task.wait(0.05)
@@ -2185,7 +2289,8 @@ local function attachTool(tool)
 end
 
 local function releaseTool(char)
-    local tool = invisState and invisState.tool
+    local s = invisState
+    local tool = s and s.tool
     if not tool then return end
     local handle = tool:FindFirstChild("Handle")
     if handle then
@@ -2195,7 +2300,9 @@ local function releaseTool(char)
     if char and char.Parent and tool.Parent then
         tool.Parent = char
     end
-    invisState.tool = nil
+    if invisState then
+        invisState.tool = nil
+    end
 end
 
 local function invisCleanup(restoreCharacter)
@@ -2540,7 +2647,7 @@ Tabs.Invis:Toggle({
     end,
 })
 
-Tabs.Invis:CreateColorPicker and Tabs.Invis:CreateColorPicker({
+Tabs.Invis:ColorPicker({
     Name = "Farbe: Spieler",
     Color = esp.normalColor,
     Callback = function(color)
@@ -2548,7 +2655,7 @@ Tabs.Invis:CreateColorPicker and Tabs.Invis:CreateColorPicker({
     end,
 })
 
-Tabs.Invis:CreateColorPicker and Tabs.Invis:CreateColorPicker({
+Tabs.Invis:ColorPicker({
     Name = "Farbe: Invis-Spieler",
     Color = esp.invisColor,
     Callback = function(color)
@@ -2668,7 +2775,9 @@ Players.PlayerAdded:Connect(function()
         restoreCamera()
     end
     pcall(function()
-        HoverDropdown:Refresh(getPlayerList())
+        if HoverDropdown and HoverDropdown.Refresh then
+            HoverDropdown:Refresh(getPlayerList())
+        end
     end)
 end)
 
@@ -2681,7 +2790,9 @@ Players.PlayerRemoving:Connect(function(player)
     end
     task.defer(function()
         pcall(function()
-            HoverDropdown:Refresh(getPlayerList())
+            if HoverDropdown and HoverDropdown.Refresh then
+                HoverDropdown:Refresh(getPlayerList())
+            end
         end)
     end)
 end)
