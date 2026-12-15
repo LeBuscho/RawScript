@@ -1,5 +1,5 @@
 local Hub = {
-    Version = "2.1.1",
+    Version = "3.0.1",
     Connections = {},
     Toggles = {},
     ESPObjects = {},
@@ -15,6 +15,8 @@ local Hub = {
     OrbitAngle = 0,
     OrbitRadius = 6,
     OrbitSpeed = 4,
+    OutfitTargetName = nil,
+    SelectedVehicleName = nil,
 }
 
 local DISCORD_LINK = "https://join.zerohub.cc/"
@@ -24,7 +26,6 @@ local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
-local UIS = UserInputService
 local Workspace = game:GetService("Workspace")
 local HttpService = game:GetService("HttpService")
 local CoreGui = game:GetService("CoreGui")
@@ -58,7 +59,6 @@ local function loadRayfield()
         "https://github.com/SiriusSoftwareLtd/rayfield-gen2/releases/download/1.2.6/bundled.luau",
         "https://raw.githubusercontent.com/SiriusSoftwareLtd/rayfield-gen2/main/bundled.luau",
     }
-
     for _, url in ipairs(endpoints) do
         local src = nil
         local ok, res = pcall(function() return game:HttpGet(url) end)
@@ -78,7 +78,6 @@ local function loadRayfield()
             end
         end
     end
-
     error("Rayfield Gen2 konnte nicht geladen werden", 0)
 end
 
@@ -572,9 +571,8 @@ local Tabs = {
     Outfits = createTab({ Title = "Outfits", Icon = "shirt" }),
     Music = createTab({ Title = "Music", Icon = "music" }),
     Hover = createTab({ Title = "Hover", Icon = "cloud" }),
-    Fly = createTab({ Title = "Fly", Icon = "feather" }),
-    Invis = createTab({ Title = "Invisibility", Icon = "eye-off" }),
     World = createTab({ Title = "World", Icon = "sun" }),
+    Protection = createTab({ Title = "Protection", Icon = "shield" }),
     Settings = createTab({ Title = "Settings", Icon = "settings" }),
 }
 
@@ -647,6 +645,50 @@ Tabs.Dashboard:Button({
     end,
 })
 
+Tabs.Dashboard:Section({ Title = "CFrame Tools" })
+
+Tabs.Dashboard:Button({
+    Title = "Meine Position kopieren",
+    Callback = function()
+        local hrp = getHRP()
+        if hrp then
+            local posStr = string.format("%.2f, %.2f, %.2f", hrp.Position.X, hrp.Position.Y, hrp.Position.Z)
+            local clip = setclipboard or toclipboard or set_clipboard or (Clipboard and Clipboard.set)
+            if clip then
+                pcall(clip, posStr)
+                notify("CFrame", "Position kopiert: " .. posStr)
+            else
+                notify("Clipboard", "Zwischenablage nicht unterstützt")
+            end
+        end
+    end,
+})
+
+local savedCFString = nil
+Tabs.Dashboard:Input({
+    Title = "Positions-Input (X, Y, Z)",
+    Placeholder = "z.B. 10, 20, 30",
+    Value = "",
+    Callback = function(val)
+        savedCFString = val
+    end,
+})
+
+Tabs.Dashboard:Button({
+    Title = "Zu Position teleportieren",
+    Callback = function()
+        if not savedCFString or savedCFString == "" then notify("CFrame", "Erst Koordinaten eingeben") return end
+        local x, y, z = savedCFString:match("([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
+        x, y, z = tonumber(x), tonumber(y), tonumber(z)
+        if x and y and z then
+            teleportTo(Vector3.new(x, y, z))
+            notify("CFrame", "Teleportiert")
+        else
+            notify("CFrame", "Ungueltiges Format (z.B. 10, 20, 30)")
+        end
+    end,
+})
+
 Tabs.Player:Section({ Title = "Movement" })
 
 Tabs.Player:Slider({
@@ -668,6 +710,24 @@ Tabs.Player:Slider({
         Hub.SavedJumpPower = val
         local hum = getHum()
         if hum then hum.JumpPower = val end
+    end,
+})
+
+Tabs.Player:Slider({
+    Title = "Gravity",
+    Desc = "Gravitation anpassen (Standard 196.2)",
+    Value = { Min = 0, Max = 400, Default = 196.2 },
+    Callback = function(val)
+        Workspace.Gravity = val
+    end,
+})
+
+Tabs.Player:Slider({
+    Title = "Field of View",
+    Desc = "Kamera-Sichtfeld (Standard 70)",
+    Value = { Min = 30, Max = 120, Default = 70 },
+    Callback = function(val)
+        Camera.FieldOfView = val
     end,
 })
 
@@ -697,6 +757,57 @@ Tabs.Player:Button({
 })
 
 Tabs.Player:Section({ Title = "Animationen" })
+
+Tabs.Player:Toggle({
+    Title = "Spin",
+    Desc = "Dreht den Charakter dauerhaft",
+    Value = false,
+    Callback = function(state)
+        Hub.Toggles.Spin = state
+        if state then
+            Hub.Connections.Spin = RunService.RenderStepped:Connect(function()
+                local hrp = getHRP()
+                if hrp and not hrp.Anchored then
+                    hrp.CFrame = hrp.CFrame * CFrame.Angles(0, math.rad(6), 0)
+                end
+            end)
+        else
+            if Hub.Connections.Spin then
+                Hub.Connections.Spin:Disconnect()
+                Hub.Connections.Spin = nil
+            end
+        end
+    end,
+})
+
+local emoteInputValue = ""
+Tabs.Player:Input({
+    Title = "Emote / Animations ID",
+    Placeholder = "rbxassetid:// ID",
+    Value = "",
+    Callback = function(val)
+        emoteInputValue = val
+    end,
+})
+
+Tabs.Player:Button({
+    Title = "Custom Emote abspielen",
+    Callback = function()
+        local id = tonumber(emoteInputValue and emoteInputValue:gsub("%D", ""))
+        if not id then notify("Emote", "Ungueltige ID") return end
+        local hum = getHum()
+        if not hum then return end
+        local animator = hum:FindFirstChildOfClass("Animator")
+        if not animator then return end
+        local anim = Instance.new("Animation")
+        anim.AnimationId = "rbxassetid://" .. id
+        local track = animator:LoadAnimation(anim)
+        track.Priority = Enum.AnimationPriority.Action
+        track.Looped = true
+        track:Play()
+        notify("Emote", "Emote laeuft")
+    end,
+})
 
 Tabs.Player:Button({
     Title = "Alle Animationen stoppen",
@@ -832,6 +943,149 @@ Tabs.Player:Toggle({
             if hrpNow then hrpNow.Anchored = false end
             Camera.CameraType = Enum.CameraType.Custom
         end
+    end,
+})
+
+Tabs.Player:Section({ Title = "RP Name & Bio" })
+
+local rpNameInput = ""
+Tabs.Player:Input({
+    Title = "RP Name setzen",
+    Placeholder = "Neuer RP Name",
+    Value = "",
+    Callback = function(val)
+        rpNameInput = val
+    end,
+})
+
+Tabs.Player:Button({
+    Title = "RP Name anwenden",
+    Callback = function()
+        if not Remotes.RPNameText then notify("RP Name", "Remote nicht gefunden") return end
+        if rpNameInput == "" then notify("RP Name", "Erst Namen eingeben") return end
+        Remotes.RPNameText:FireServer(rpNameInput)
+        notify("RP Name", "Name gesetzt: " .. rpNameInput)
+    end,
+})
+
+Tabs.Player:Button({
+    Title = "Empty Name",
+    Desc = "Leert den sichtbaren RP Namen",
+    Callback = function()
+        if Remotes.RPNameText then
+            Remotes.RPNameText:FireServer(" ")
+            notify("RP Name", "Name geleert")
+        end
+    end,
+})
+
+Tabs.Player:Button({
+    Title = "Empty Bio",
+    Desc = "Leert die RP Bio",
+    Callback = function()
+        if Remotes.RPNameText then
+            Remotes.RPNameText:FireServer("​")
+            notify("RP Bio", "Bio geleert")
+        end
+    end,
+})
+
+Tabs.Player:Toggle({
+    Title = "Rainbow RP Name",
+    Desc = "Wechselt den RP Namen durch alle Farben",
+    Value = false,
+    Callback = function(state)
+        Hub.Toggles.RainbowName = state
+        if state then
+            task.spawn(function()
+                while Hub.Toggles.RainbowName do
+                    if Remotes.RPNameColor then
+                        pcall(function()
+                            Remotes.RPNameColor:FireServer(Color3.fromHSV(tick() % 5 / 5, 1, 1))
+                        end)
+                    end
+                    task.wait(0.5)
+                end
+            end)
+        end
+    end,
+})
+
+Tabs.Protection:Section({ Title = "Schutz-Features" })
+
+Tabs.Protection:Toggle({
+    Title = "Anti-Void",
+    Desc = "Teleportiert dich zurueck, bevor du ins Void faellst",
+    Value = false,
+    Callback = function(state)
+        Hub.Toggles.AntiVoid = state
+        if state then
+            Hub.Connections.AntiVoid = RunService.Heartbeat:Connect(function()
+                if not Hub.Toggles.AntiVoid then return end
+                local hrp = getHRP()
+                if hrp and hrp.Position.Y < -50 then
+                    teleportTo(Vector3.new(hrp.Position.X, 10, hrp.Position.Z))
+                end
+            end)
+        else
+            if Hub.Connections.AntiVoid then
+                Hub.Connections.AntiVoid:Disconnect()
+                Hub.Connections.AntiVoid = nil
+            end
+        end
+    end,
+})
+
+Tabs.Protection:Toggle({
+    Title = "Anti-Fling",
+    Desc = "Stoppt externe Flings auf deinen Charakter",
+    Value = false,
+    Callback = function(state)
+        Hub.Toggles.AntiFling = state
+        if state then
+            Hub.Connections.AntiFling = RunService.Heartbeat:Connect(function()
+                if not Hub.Toggles.AntiFling then return end
+                local hrp = getHRP()
+                if hrp and hrp.AssemblyAngularVelocity.Magnitude > 100 then
+                    hrp.AssemblyAngularVelocity = Vector3.zero
+                end
+            end)
+        else
+            if Hub.Connections.AntiFling then
+                Hub.Connections.AntiFling:Disconnect()
+                Hub.Connections.AntiFling = nil
+            end
+        end
+    end,
+})
+
+Tabs.Protection:Toggle({
+    Title = "Anti-Sit",
+    Desc = "Verhindert das automatische Hinsetzen",
+    Value = false,
+    Callback = function(state)
+        Hub.Toggles.ProtectionSit = state
+        if state then
+            Hub.Connections.ProtectionSit = RunService.Heartbeat:Connect(function()
+                if not Hub.Toggles.ProtectionSit then return end
+                local hum = getHum()
+                if hum and hum.Sit then hum.Sit = false end
+            end)
+        else
+            if Hub.Connections.ProtectionSit then
+                Hub.Connections.ProtectionSit:Disconnect()
+                Hub.Connections.ProtectionSit = nil
+            end
+        end
+    end,
+})
+
+Tabs.Protection:Toggle({
+    Title = "Anti-AFK",
+    Desc = "Verhindert den AFK-Kick von Roblox",
+    Value = true,
+    Callback = function(state)
+        Hub.Toggles.AntiAFK = state
     end,
 })
 
@@ -1344,6 +1598,50 @@ Tabs.Vehicles:Button({
 })
 
 Tabs.Vehicles:Button({
+    Title = "Zum ersten Fahrzeug teleportieren",
+    Desc = "Teleportiert dich zum naechsten Auto",
+    Callback = function()
+        local hrp = getHRP()
+        if not hrp then return end
+        local best, bestDist = nil, math.huge
+        for _, model in ipairs(getAllVehicles()) do
+            local root = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
+            if root then
+                local d = (root.Position - hrp.Position).Magnitude
+                if d < bestDist then
+                    bestDist = d
+                    best = root
+                end
+            end
+        end
+        if best then
+            teleportTo(best.CFrame * CFrame.new(0, 5, 0))
+            notify("Vehicles", "Zum naechsten Fahrzeug teleportiert")
+        else
+            notify("Vehicles", "Kein Fahrzeug gefunden")
+        end
+    end,
+})
+
+Tabs.Vehicles:Button({
+    Title = "Alle Spieler-Autos entfernen",
+    Desc = "Entfernt Autos lokal (nur fuer dich sichtbar)",
+    Callback = function()
+        local n = 0
+        local mySeat = getLocalCar()
+        for _, model in ipairs(getAllVehicles()) do
+            if not mySeat or model ~= mySeat then
+                pcall(function()
+                    model:Destroy()
+                    n += 1
+                end)
+            end
+        end
+        notify("Vehicles", n .. " Fahrzeuge entfernt (lokal)")
+    end,
+})
+
+Tabs.Vehicles:Button({
     Title = "Alle Pferde zu mir",
     Callback = function()
         local hrp = getHRP()
@@ -1430,6 +1728,32 @@ Tabs.Target:Button({
 })
 
 Tabs.Target:Toggle({
+    Title = "Follow Player",
+    Desc = "Folgt dem Zielspieler automatisch",
+    Value = false,
+    Callback = function(state)
+        Hub.Toggles.Follow = state
+        if state then
+            Hub.Connections.Follow = RunService.Heartbeat:Connect(function()
+                if not Hub.Toggles.Follow or not Hub.TargetPlayer then return end
+                local tHRP = getHRP(Hub.TargetPlayer)
+                local myHRP = getHRP()
+                if tHRP and myHRP then
+                    if (myHRP.Position - tHRP.Position).Magnitude > 5 then
+                        myHRP.CFrame = tHRP.CFrame * CFrame.new(0, 0, 3)
+                    end
+                end
+            end)
+        else
+            if Hub.Connections.Follow then
+                Hub.Connections.Follow:Disconnect()
+                Hub.Connections.Follow = nil
+            end
+        end
+    end,
+})
+
+Tabs.Target:Toggle({
     Title = "Spectate Player",
     Value = false,
     Callback = function(state)
@@ -1490,6 +1814,190 @@ Tabs.Target:Toggle({
     end,
 })
 
+Tabs.Target:Section({ Title = "Kill System" })
+
+local flingActive = false
+local flingCooldown = {}
+
+local function skidFling(player)
+    if player == LocalPlayer then return false end
+    if flingCooldown[player] and tick() - flingCooldown[player] < 1 then return false end
+    flingCooldown[player] = tick()
+
+    local myHRP = getHRP()
+    if not myHRP or not myHRP.Parent then return false end
+    local tRoot = getHRP(player)
+    local tHum = getHum(player)
+    if not tRoot or not tRoot.Parent then return false end
+    if tHum and tHum.Health <= 0 then return false end
+
+    local startPos = myHRP.CFrame
+    local myHumNow = getHum()
+    local savedWS = myHumNow and myHumNow.WalkSpeed
+    local savedJP = myHumNow and myHumNow.JumpPower
+
+    local bv = Instance.new("BodyAngularVelocity")
+    bv.AngularVelocity = Vector3.new(0, 1e5, 0)
+    bv.MaxTorque = Vector3.new(1e9, 1e9, 1e9)
+    bv.P = 20e3
+    bv.Parent = myHRP
+
+    for _ = 1, 45 do
+        local tr = getHRP(player)
+        if not tr or not tr.Parent then break end
+        myHRP.CFrame = CFrame.new(tr.Position) * CFrame.Angles(0, math.random() * math.pi * 2, 0)
+        myHRP.AssemblyLinearVelocity = Vector3.new(math.random(-40, 40), math.random(30, 80), math.random(-40, 40))
+        task.wait()
+    end
+
+    bv:Destroy()
+    myHRP.AssemblyLinearVelocity = Vector3.zero
+    myHRP.AssemblyAngularVelocity = Vector3.zero
+    myHRP.CFrame = startPos
+
+    local myHum = getHum()
+    if myHum then
+        if savedWS then myHum.WalkSpeed = savedWS end
+        if savedJP then myHum.JumpPower = savedJP end
+        myHum:ChangeState(Enum.HumanoidStateType.GettingUp)
+    end
+    return true
+end
+
+Tabs.Target:Button({
+    Title = "Kill Target",
+    Desc = "Fling-Kill auf den Zielspieler",
+    Callback = function()
+        if not Hub.TargetPlayer then notify("Kill", "Erst Ziel waehlen") return end
+        task.spawn(function()
+            if skidFling(Hub.TargetPlayer) then
+                notify("Kill", "Kill auf " .. Hub.TargetPlayer.Name .. " ausgefuehrt")
+            else
+                notify("Kill", "Ziel nicht erreichbar")
+            end
+        end)
+    end,
+})
+
+Tabs.Target:Button({
+    Title = "Kill All",
+    Desc = "Fling-Kill auf alle Spieler im Server",
+    Callback = function()
+        if flingActive then return end
+        flingActive = true
+        notify("Kill", "Kill All gestartet")
+        task.spawn(function()
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LocalPlayer then
+                    pcall(function() skidFling(p) end)
+                    task.wait(0.3)
+                end
+            end
+            flingActive = false
+            notify("Kill", "Kill All fertig")
+        end)
+    end,
+})
+
+local autoKillActive = false
+Tabs.Target:Toggle({
+    Title = "Auto Kill Target",
+    Desc = "Toetet das Ziel automatisch, sobald es in Reichweite ist",
+    Value = false,
+    Callback = function(state)
+        autoKillActive = state
+        if state then
+            task.spawn(function()
+                while autoKillActive do
+                    if Hub.TargetPlayer then
+                        local tRoot = getHRP(Hub.TargetPlayer)
+                        local myHRP = getHRP()
+                        local tHum = getHum(Hub.TargetPlayer)
+                        if tRoot and myHRP and tHum and tHum.Health > 0 then
+                            if (myHRP.Position - tRoot.Position).Magnitude <= 12 then
+                                skidFling(Hub.TargetPlayer)
+                            else
+                                teleportTo(tRoot.CFrame * CFrame.new(0, 0, 2))
+                            end
+                        end
+                    end
+                    task.wait(1)
+                end
+            end)
+        end
+    end,
+})
+
+Tabs.Target:Toggle({
+    Title = "Fling Aura (Kill Aura)",
+    Desc = "Flings automatisch alle Spieler in der Naehe",
+    Value = false,
+    Callback = function(state)
+        Hub.Toggles.FlingAura = state
+        if state then
+            task.spawn(function()
+                while Hub.Toggles.FlingAura do
+                    local myHRP = getHRP()
+                    if myHRP then
+                        for _, p in ipairs(Players:GetPlayers()) do
+                            if p ~= LocalPlayer then
+                                local tRoot = getHRP(p)
+                                local tHum = getHum(p)
+                                if tRoot and tHum and tHum.Health > 0 then
+                                    if (myHRP.Position - tRoot.Position).Magnitude <= 14 then
+                                        task.spawn(function() skidFling(p) end)
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    task.wait(0.6)
+                end
+            end)
+        end
+    end,
+})
+
+Tabs.Target:Section({ Title = "Bring & Catch System" })
+
+Tabs.Target:Button({
+    Title = "Bring Target",
+    Desc = "Holt den Zielspieler zu dir",
+    Callback = function()
+        if not Hub.TargetPlayer then notify("Target", "Erst Ziel waehlen") return end
+        local tHum = getHum(Hub.TargetPlayer)
+        local myHRP = getHRP()
+        if tHum and myHRP then
+            tHum:MoveTo(myHRP.Position)
+            local attempts = 0
+            while attempts < 20 do
+                local tHRP = getHRP(Hub.TargetPlayer)
+                if tHRP and (myHRP.Position - tHRP.Position).Magnitude < 25 then break end
+                tHum:MoveTo(myHRP.Position)
+                task.wait(0.1)
+                attempts += 1
+            end
+            notify("Target", Hub.TargetPlayer.Name .. " geholt")
+        end
+    end,
+})
+
+Tabs.Target:Button({
+    Title = "Catch Player (Sofa-Methode)",
+    Desc = "Faengt den Zielspieler mit einem Sofa und bringt ihn zu dir",
+    Callback = function()
+        if not Hub.TargetPlayer then notify("Target", "Erst Ziel waehlen") return end
+        local tHRP = getHRP(Hub.TargetPlayer)
+        local myHRP = getHRP()
+        if tHRP and myHRP and Remotes.Props then
+            Remotes.Props:FireServer("Couch", tHRP.CFrame * CFrame.new(0, -1, 0))
+            task.wait(0.3)
+            Remotes.Props:FireServer("Couch", myHRP.CFrame * CFrame.new(0, 0, -4))
+            notify("Target", Hub.TargetPlayer.Name .. " gefangen")
+        end
+    end,
+})
+
 Tabs.Target:Section({ Title = "Troll Features" })
 
 Tabs.Target:Button({
@@ -1542,22 +2050,45 @@ Tabs.Target:Button({
     Title = "Fling Target Player",
     Callback = function()
         if not Hub.TargetPlayer then notify("Target", "Erst Ziel waehlen") return end
-        local tHRP = getHRP(Hub.TargetPlayer)
-        local myHRP = getHRP()
-        if tHRP and myHRP then
+        task.spawn(function() skidFling(Hub.TargetPlayer) end)
+        notify("Troll", Hub.TargetPlayer.Name .. " geflingt")
+    end,
+})
+
+Tabs.Target:Section({ Title = "Chat Spam" })
+
+local chatSpamText = "Brookhaven Hub by CoolStudios"
+Tabs.Target:Input({
+    Title = "Spam Nachricht",
+    Placeholder = "Nachricht eingeben...",
+    Value = "",
+    Callback = function(val)
+        if val and val ~= "" then
+            chatSpamText = val
+        end
+    end,
+})
+
+Tabs.Target:Toggle({
+    Title = "Chat Spam",
+    Value = false,
+    Callback = function(state)
+        Hub.Toggles.ChatSpam = state
+        if state then
             task.spawn(function()
-                local bv = Instance.new("BodyAngularVelocity")
-                bv.MaxTorque = Vector3.new(1e9, 1e9, 1e9)
-                bv.AngularVelocity = Vector3.new(0, 99999, 0)
-                bv.Parent = myHRP
-                for _ = 1, 20 do
-                    if not tHRP.Parent then break end
-                    myHRP.CFrame = tHRP.CFrame * CFrame.new(math.random(-2, 2), 0, math.random(-2, 2))
-                    task.wait(0.05)
+                while Hub.Toggles.ChatSpam do
+                    pcall(function()
+                        local chatRemote = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents", true)
+                        if chatRemote then
+                            local sayMsg = chatRemote:FindFirstChild("SayMessageRequest")
+                            if sayMsg then
+                                sayMsg:FireServer(chatSpamText, "All")
+                            end
+                        end
+                    end)
+                    task.wait(1.5)
                 end
-                bv:Destroy()
             end)
-            notify("Troll", Hub.TargetPlayer.Name .. " geflingt")
         end
     end,
 })
@@ -1623,7 +2154,77 @@ Tabs.Family:Button({
     end,
 })
 
-Tabs.House:Section({ Title = "House Security" })
+local function getHouseLotsFolder()
+    return Workspace:FindFirstChild("001_Lots") or Workspace:FindFirstChild("Lots")
+end
+
+local function removeBanWallsInLot(lot)
+    local removed = 0
+    for _, obj in ipairs(lot:GetDescendants()) do
+        if obj:IsA("BasePart") then
+            local n = obj.Name:lower()
+            if n:find("bannedplayers") or n:find("ban") or (n:find("barrier") and obj.Transparency < 0.6) then
+                obj.CanCollide = false
+                obj.Transparency = 1
+                removed += 1
+            end
+        end
+    end
+    return removed
+end
+
+local function unbanFromAllHouses()
+    local total = 0
+    local lots = getHouseLotsFolder()
+    if lots then
+        for _, lot in ipairs(lots:GetChildren()) do
+            total += removeBanWallsInLot(lot)
+        end
+    end
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("BasePart") and obj.Name:lower():find("bannedplayers") then
+            obj.CanCollide = false
+            obj.Transparency = 1
+            total += 1
+        end
+    end
+    if Remotes.PlayersHouse then
+        pcall(function()
+            Remotes.PlayersHouse:FireServer("UnBanPlayerFromHouse", LocalPlayer)
+        end)
+    end
+    return total
+end
+
+Tabs.House:Section({ Title = "Auto Unban" })
+
+Tabs.House:Button({
+    Title = "Unban von allen Haeusern",
+    Desc = "Entfernt dich von allen Haus-Bannlisten und loescht rote Bann-Barrieren",
+    Callback = function()
+        local n = unbanFromAllHouses()
+        notify("Unban", string.format("%d Bann-Barrieren entfernt", n))
+    end,
+})
+
+Tabs.House:Toggle({
+    Title = "Auto Unban (Loop)",
+    Desc = "Entfernt Bann-Barrieren automatisch alle 3 Sekunden",
+    Value = false,
+    Callback = function(state)
+        Hub.Toggles.AutoUnban = state
+        if state then
+            task.spawn(function()
+                while Hub.Toggles.AutoUnban do
+                    unbanFromAllHouses()
+                    task.wait(3)
+                end
+            end)
+        end
+    end,
+})
+
+Tabs.House:Section({ Title = "House Security (dein Haus)" })
 
 Tabs.House:Button({
     Title = "Haus sperren (alle bannen)",
@@ -1655,13 +2256,14 @@ Tabs.House:Button({
 
 Tabs.House:Toggle({
     Title = "Haus-Barrieren durchqueren",
+    Desc = "Macht Barrieren in allen Haeusern durchgehbar",
     Value = false,
     Callback = function(state)
         Hub.Toggles.BypassBarriers = state
         if state then
             Hub.Connections.Bypass = RunService.Stepped:Connect(function()
                 if not Hub.Toggles.BypassBarriers then return end
-                local lots = Workspace:FindFirstChild("001_Lots")
+                local lots = getHouseLotsFolder()
                 if lots then
                     for _, l in ipairs(lots:GetChildren()) do
                         for _, obj in ipairs(l:GetDescendants()) do
@@ -1695,7 +2297,7 @@ Tabs.House:Slider({
 Tabs.House:Button({
     Title = "Zum Haus teleportieren",
     Callback = function()
-        local lots = Workspace:FindFirstChild("001_Lots")
+        local lots = getHouseLotsFolder()
         local children = lots and lots:GetChildren()
         local lot = children and children[Hub.SelectedHouseLot]
         if lot then
@@ -1708,6 +2310,60 @@ Tabs.House:Button({
         end
         teleportTo(Vector3.new(-33 + (Hub.SelectedHouseLot * 15), 4, -30))
         notify("House", "Nahe Lot " .. Hub.SelectedHouseLot)
+    end,
+})
+
+Tabs.House:Button({
+    Title = "Loop Doorbell",
+    Desc = "Klingelt dauerhaft an allen Haeusern in der Naehe",
+    Value = false,
+    Callback = nil,
+})
+
+local doorbellToggle = Tabs.House:Toggle({
+    Title = "Loop Doorbell (Toggle)",
+    Desc = "Klingelt dauerhaft an Tueren",
+    Value = false,
+    Callback = function(state)
+        Hub.Toggles.Doorbell = state
+        if state then
+            task.spawn(function()
+                while Hub.Toggles.Doorbell do
+                    local hrp = getHRP()
+                    if hrp then
+                        for _, obj in ipairs(Workspace:GetDescendants()) do
+                            if obj:IsA("BasePart") and (obj.Name:lower():find("doorbell") or obj.Name:lower():find("bell")) then
+                                pcall(function()
+                                    firetouchinterest(hrp, obj, 0)
+                                    firetouchinterest(hrp, obj, 1)
+                                end)
+                            end
+                        end
+                    end
+                    task.wait(2)
+                end
+            end)
+        end
+    end,
+})
+
+local houseText = ""
+Tabs.House:Input({
+    Title = "Haus-Schild Text",
+    Placeholder = "Text fuer das Hausschild",
+    Value = "",
+    Callback = function(val)
+        houseText = val
+    end,
+})
+
+Tabs.House:Button({
+    Title = "Haus-Schild setzen",
+    Callback = function()
+        if Remotes.RPHouseEvent then
+            Remotes.RPHouseEvent:FireServer(houseText)
+            notify("House", "Schild gesetzt")
+        end
     end,
 })
 
@@ -1827,6 +2483,36 @@ Tabs.Visuals:Toggle({
     end,
 })
 
+Tabs.Visuals:Section({ Title = "World Visuals" })
+
+Tabs.Visuals:Toggle({
+    Title = "X-Ray",
+    Desc = "Macht Waende durchsichtig",
+    Value = false,
+    Callback = function(state)
+        Hub.Toggles.XRay = state
+        if state then
+            Hub.XRaySaved = {}
+            local myChar = LocalPlayer.Character
+            for _, obj in ipairs(Workspace:GetDescendants()) do
+                if obj:IsA("BasePart") and obj.CanCollide and obj.Transparency < 0.5 then
+                    if not myChar or not obj:IsDescendantOf(myChar) then
+                        table.insert(Hub.XRaySaved, { part = obj, transparency = obj.Transparency })
+                        obj.Transparency = 0.75
+                    end
+                end
+            end
+        else
+            if Hub.XRaySaved then
+                for _, entry in ipairs(Hub.XRaySaved) do
+                    pcall(function() entry.part.Transparency = entry.transparency end)
+                end
+            end
+            Hub.XRaySaved = nil
+        end
+    end,
+})
+
 Tabs.Visuals:Section({ Title = "Character Effects" })
 
 local flameColors = { "White", "Orange", "Green", "Blue", "Purple", "Dark" }
@@ -1893,94 +2579,144 @@ Tabs.Visuals:Toggle({
 
 Tabs.Outfits:Section({ Title = "Outfit Stealer" })
 
-Tabs.Outfits:Button({
-    Title = "Ziel-Outfit kopieren",
-    Desc = "Kopiert das komplette Outfit des Zielspielers",
-    Callback = function()
-        local ok, msg = pcall(function()
-            if not Hub.TargetPlayer then
-                return "Erst Ziel waehlen"
-            end
-            local tChar = Hub.TargetPlayer.Character
-            local myChar = LocalPlayer.Character
-            if not tChar or not myChar then
-                return "Character nicht gefunden"
-            end
+local OutfitDropdown = Tabs.Outfits:Dropdown({
+    Title = "Spieler auswaehlen",
+    Values = getPlayerList(),
+    Value = "None",
+    Callback = function(val)
+        Hub.OutfitTargetName = type(val) == "table" and val[1] or val
+    end,
+})
 
-            -- Methode 1: Brookhavens Avatar-Remote (serverseitig)
-            local usedRemote = false
-            pcall(function()
-                local tHum = tChar:FindFirstChildOfClass("Humanoid")
-                local remote = Remotes.AvatarUpdate
-                if tHum and remote then
-                    local desc = tHum:GetAppliedDescription()
-                    remote:FireServer(desc)
-                    usedRemote = true
-                end
-            end)
+local function stealOutfit(targetName)
+    local target = getPlayerByName(targetName)
+    if not target then
+        notify("Outfits", "Erst Spieler auswaehlen")
+        return
+    end
+    local tChar = target.Character
+    local myChar = LocalPlayer.Character
+    if not tChar or not myChar then
+        notify("Outfits", "Character nicht gefunden")
+        return
+    end
+    local tHum = tChar:FindFirstChildOfClass("Humanoid")
+    local myHum = myChar:FindFirstChildOfClass("Humanoid")
+    if not tHum or not myHum then
+        notify("Outfits", "Humanoid nicht gefunden")
+        return
+    end
 
-            if usedRemote then
-                return "Outfit kopiert (Remote)"
-            end
+    local ok = pcall(function()
+        local desc = tHum:GetAppliedDescription()
+        myHum:ApplyDescription(desc)
+    end)
 
-            -- Methode 2 (Fallback): Klamotten & Accessoires klonen (lokal)
-            local copied = 0
-            for _, className in ipairs({ "Shirt", "Pants", "ShirtGraphic" }) do
-                local src = tChar:FindFirstChildOfClass(className)
-                if src then
-                    local dst = myChar:FindFirstChildOfClass(className)
-                    if dst then dst:Destroy() end
-                    local clone = src:Clone()
-                    clone.Parent = myChar
-                    copied = copied + 1
-                end
-            end
-
-            for _, acc in ipairs(tChar:GetChildren()) do
-                if acc:IsA("Accessory") then
-                    local existing = myChar:FindFirstChild(acc.Name)
-                    if existing then existing:Destroy() end
-                    local clone = acc:Clone()
-                    clone.Parent = myChar
-                    copied = copied + 1
-                end
-            end
-
-            local tHead = tChar:FindFirstChild("Head")
-            local myHead = myChar:FindFirstChild("Head")
-            if tHead and myHead then
-                local tFace = tHead:FindFirstChild("face")
-                local myFace = myHead:FindFirstChild("face")
-                if tFace and myFace then
-                    myFace.Texture = tFace.Texture
-                    copied = copied + 1
-                end
-            end
-
-            local tBC = tChar:FindFirstChildOfClass("BodyColors")
-            local mBC = myChar:FindFirstChildOfClass("BodyColors")
-            if tBC and mBC then
-                mBC.HeadColor3 = tBC.HeadColor3
-                mBC.TorsoColor3 = tBC.TorsoColor3
-                mBC.LeftArmColor3 = tBC.LeftArmColor3
-                mBC.RightArmColor3 = tBC.RightArmColor3
-                mBC.LeftLegColor3 = tBC.LeftLegColor3
-                mBC.RightLegColor3 = tBC.RightLegColor3
-                copied = copied + 1
-            end
-
-            if copied > 0 then
-                return "Outfit kopiert (" .. copied .. " Teile, lokal)"
-            else
-                return "Nichts zu kopieren gefunden"
+    if ok then
+        task.wait(0.3)
+        pcall(function()
+            if Remotes.AvatarUpdate then
+                Remotes.AvatarUpdate:FireServer(myHum:GetAppliedDescription())
             end
         end)
-
-        if ok then
-            notify("Outfits", msg)
-        else
-            notify("Outfits", "Outfit-Kopie fehlgeschlagen: " .. tostring(msg))
+        notify("Outfits", "Outfit von " .. target.Name .. " gestohlen")
+    else
+        local copied = 0
+        for _, className in ipairs({ "Shirt", "Pants", "ShirtGraphic" }) do
+            local src = tChar:FindFirstChildOfClass(className)
+            if src then
+                local dst = myChar:FindFirstChildOfClass(className)
+                if dst then dst:Destroy() end
+                local clone = src:Clone()
+                clone.Parent = myChar
+                copied = copied + 1
+            end
         end
+        for _, acc in ipairs(tChar:GetChildren()) do
+            if acc:IsA("Accessory") then
+                local existing = myChar:FindFirstChild(acc.Name)
+                if existing then existing:Destroy() end
+                local clone = acc:Clone()
+                clone.Parent = myChar
+                copied = copied + 1
+            end
+        end
+        local tBC = tChar:FindFirstChildOfClass("BodyColors")
+        local mBC = myChar:FindFirstChildOfClass("BodyColors")
+        if tBC and mBC then
+            mBC.HeadColor3 = tBC.HeadColor3
+            mBC.TorsoColor3 = tBC.TorsoColor3
+            mBC.LeftArmColor3 = tBC.LeftArmColor3
+            mBC.RightArmColor3 = tBC.RightArmColor3
+            mBC.LeftLegColor3 = tBC.LeftLegColor3
+            mBC.RightLegColor3 = tBC.RightLegColor3
+            copied = copied + 1
+        end
+        if copied > 0 then
+            notify("Outfits", "Outfit kopiert (" .. copied .. " Teile, lokal)")
+        else
+            notify("Outfits", "Outfit-Kopie fehlgeschlagen")
+        end
+    end
+end
+
+Tabs.Outfits:Button({
+    Title = "Outfit stealen",
+    Desc = "Kopiert das komplette Avatar-Outfit des Spielers",
+    Callback = function()
+        stealOutfit(Hub.OutfitTargetName)
+    end,
+})
+
+Tabs.Outfits:Button({
+    Title = "Ziel-Outfit stealen",
+    Desc = "Stiehlt das Outfit vom Target-Tab-Spieler",
+    Callback = function()
+        if not Hub.TargetPlayer then notify("Outfits", "Erst Ziel im Target-Tab waehlen") return end
+        stealOutfit(Hub.TargetPlayer.Name)
+    end,
+})
+
+Tabs.Outfits:Section({ Title = "Special Effects" })
+
+Tabs.Outfits:Button({
+    Title = "Headless",
+    Desc = "Entfernt den Kopf visuell",
+    Callback = function()
+        local hum = getHum()
+        if not hum then return end
+        local ok = pcall(function()
+            local desc = hum:GetAppliedDescription()
+            desc.Head = 0
+            hum:ApplyDescription(desc)
+        end)
+        if ok then
+            notify("Outfits", "Headless aktiviert (lokal)")
+        else
+            local head = getChar() and getChar():FindFirstChild("Head")
+            if head then
+                for _, face in ipairs(head:GetChildren()) do
+                    if face:IsA("Decal") then face.Transparency = 1 end
+                end
+                head.Transparency = 1
+                notify("Outfits", "Headless aktiviert")
+            end
+        end
+    end,
+})
+
+Tabs.Outfits:Button({
+    Title = "Korblox",
+    Desc = "Gibt dir ein Korblox-Bein",
+    Callback = function()
+        local hum = getHum()
+        if not hum then return end
+        local ok = pcall(function()
+            local desc = hum:GetAppliedDescription()
+            desc.RightLeg = 90142905
+            hum:ApplyDescription(desc)
+        end)
+        notify("Outfits", ok and "Korblox aktiviert (lokal)" or "Korblox fehlgeschlagen")
     end,
 })
 
@@ -2047,6 +2783,33 @@ Tabs.Music:Button({
             sound:Destroy()
             notify("Music", "Musik gestoppt")
         end
+    end,
+})
+
+Tabs.Music:Section({ Title = "Haus-Radio" })
+
+local houseSoundId = "1843559048"
+Tabs.Music:Input({
+    Title = "Haus-Radio Song ID",
+    Placeholder = "Sound ID...",
+    Value = "",
+    Callback = function(val)
+        houseSoundId = val
+    end,
+})
+
+Tabs.Music:Button({
+    Title = "Play Music To All (Haus-Radio)",
+    Desc = "Spielt Musik ueber das Haus-Radio",
+    Callback = function()
+        local id = tonumber(houseSoundId)
+        if not id then notify("Music", "Ungueltige Song ID") return end
+        if Remotes.RPHouseEvent then
+            pcall(function()
+                Remotes.RPHouseEvent:FireServer("PlayingHouseMusic", "rbxassetid://" .. id)
+            end)
+        end
+        notify("Music", "Haus-Radio spielt ID " .. id)
     end,
 })
 
@@ -2213,582 +2976,6 @@ Tabs.Hover:Button({
     end,
 })
 
-local MIN_SPEED, MAX_SPEED = 10, 2000
-local flySpeed = 408
-local flying = false
-local allowSit = true
-local autoJump = true
-
-local bodyVelocity, bodyGyro, flyConn, stateConn
-local flyHum, flyRoot
-local FlyToggle
-
-local function getFlyParts()
-    local char = LocalPlayer.Character
-    if not char then return end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    local root = char:FindFirstChild("HumanoidRootPart")
-    return char, hum, root
-end
-
-local function setFlyStates(hum, enabled)
-    hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, enabled)
-    hum:SetStateEnabled(Enum.HumanoidStateType.Landed, enabled)
-    hum:SetStateEnabled(Enum.HumanoidStateType.Freefall, enabled)
-    hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, enabled)
-    if not allowSit then
-        hum:SetStateEnabled(Enum.HumanoidStateType.Seated, enabled)
-    end
-end
-
-local function detachFly()
-    if stateConn then stateConn:Disconnect() stateConn = nil end
-    if bodyVelocity then bodyVelocity:Destroy() bodyVelocity = nil end
-    if bodyGyro then bodyGyro:Destroy() bodyGyro = nil end
-    local hum = flyHum
-    flyHum, flyRoot = nil, nil
-    if hum and hum.Parent then
-        hum.PlatformStand = false
-        hum.AutoRotate = true
-        hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, true)
-        hum:SetStateEnabled(Enum.HumanoidStateType.Landed, true)
-        hum:SetStateEnabled(Enum.HumanoidStateType.Freefall, true)
-        hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
-        hum:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
-    end
-    return hum
-end
-
-local function attachFly(hum, root)
-    flyHum, flyRoot = hum, root
-    hum.PlatformStand = true
-    hum.AutoRotate = false
-    setFlyStates(hum, false)
-
-    bodyVelocity = Instance.new("BodyVelocity")
-    bodyVelocity.Name = "FlyVelocity"
-    bodyVelocity.MaxForce = Vector3.new(9e9, 9e9, 9e9)
-    bodyVelocity.Velocity = Vector3.zero
-    bodyVelocity.Parent = root
-
-    bodyGyro = Instance.new("BodyGyro")
-    bodyGyro.Name = "FlyGyro"
-    bodyGyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
-    bodyGyro.P = 10000
-    bodyGyro.D = 500
-    bodyGyro.CFrame = root.CFrame
-    bodyGyro.Parent = root
-
-    stateConn = hum.StateChanged:Connect(function(_, new)
-        if flying and new == Enum.HumanoidStateType.Seated and not allowSit then
-            hum.Sit = false
-        end
-    end)
-end
-
-local function stopFly(silent)
-    if not flying then return end
-    flying = false
-    if flyConn then flyConn:Disconnect() flyConn = nil end
-    local hum = detachFly()
-    if hum and hum.Parent and autoJump then
-        hum:ChangeState(Enum.HumanoidStateType.Jumping)
-    end
-    if not silent then notify("Fly", "Aus") end
-end
-
-local function startFly()
-    if flying then return end
-    local _, hum, root = getFlyParts()
-    if not hum or not root then
-        notify("Fly", "Kein Character gefunden")
-        return
-    end
-    flying = true
-    attachFly(hum, root)
-
-    flyConn = RunService.RenderStepped:Connect(function()
-        if not flying then return end
-        local _, targetHum, targetRoot = getFlyParts()
-        if targetHum and targetRoot and targetRoot ~= flyRoot then
-            detachFly()
-            attachFly(targetHum, targetRoot)
-        end
-        if not bodyVelocity or not bodyGyro or not flyRoot or not flyRoot.Parent then
-            stopFly(true)
-            return
-        end
-        local cam = workspace.CurrentCamera
-        local dir = Vector3.zero
-        if UIS:IsKeyDown(Enum.KeyCode.W) then dir += cam.CFrame.LookVector end
-        if UIS:IsKeyDown(Enum.KeyCode.S) then dir -= cam.CFrame.LookVector end
-        if UIS:IsKeyDown(Enum.KeyCode.A) then dir -= cam.CFrame.RightVector end
-        if UIS:IsKeyDown(Enum.KeyCode.D) then dir += cam.CFrame.RightVector end
-        if UIS:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.yAxis end
-        if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.yAxis end
-        if dir.Magnitude > 0 then
-            bodyVelocity.Velocity = dir.Unit * flySpeed
-        else
-            bodyVelocity.Velocity = Vector3.zero
-        end
-        bodyGyro.CFrame = cam.CFrame
-    end)
-end
-
-Tabs.Fly:Section({ Title = "Fly by CoolStudios" })
-
-FlyToggle = Tabs.Fly:Toggle({
-    Title = "Fly (Taste F)",
-    Value = false,
-    Callback = function(value)
-        if value then startFly() else stopFly() end
-    end,
-})
-
-Tabs.Fly:Slider({
-    Title = "FlySpeed",
-    Range = { MIN_SPEED, MAX_SPEED },
-    Increment = 5,
-    Value = flySpeed,
-    Callback = function(value)
-        flySpeed = value
-    end,
-})
-
-Tabs.Fly:Toggle({
-    Title = "Sitzen erlauben",
-    Value = allowSit,
-    Callback = function(value)
-        allowSit = value
-        if flyHum and flyHum.Parent then
-            flyHum:SetStateEnabled(Enum.HumanoidStateType.Seated, allowSit)
-        end
-    end,
-})
-
-Tabs.Fly:Toggle({
-    Title = "Auto-Jump nach Landung",
-    Value = autoJump,
-    Callback = function(value)
-        autoJump = value
-    end,
-})
-
-local ANIM_IDS = {
-    idle = "rbxassetid://507766666",
-    walk = "rbxassetid://507777826",
-    jump = "rbxassetid://507765000",
-    fall = "rbxassetid://507767968",
-}
-
-local invisState = nil
-local invisBusy = false
-local InvisToggle
-
-local function loadTrack(animator, id, looped)
-    local anim = Instance.new("Animation")
-    anim.AnimationId = id
-    local track = animator:LoadAnimation(anim)
-    track.Priority = Enum.AnimationPriority.Action
-    track.Looped = looped
-    return track
-end
-
-local function attachTool(tool)
-    if not invisState or not invisState.clone.Parent then return end
-    local handle = tool:FindFirstChild("Handle")
-    local hand = invisState.clone:FindFirstChild("RightHand") or invisState.clone:FindFirstChild("Right Arm")
-    if not handle or not hand then return end
-    for _, obj in ipairs(handle:GetChildren()) do
-        if obj:IsA("Weld") or obj:IsA("WeldConstraint") then
-            obj:Destroy()
-        end
-    end
-    tool.Parent = invisState.clone
-    local weld = Instance.new("Weld")
-    weld.Name = "CloneToolWeld"
-    weld.Part0 = hand
-    weld.Part1 = handle
-    weld.C0 = CFrame.new(0, -1, 0)
-    weld.Parent = handle
-    invisState.tool = tool
-end
-
-local function releaseTool(char)
-    local s = invisState
-    local tool = s and s.tool
-    if not tool then return end
-    local handle = tool:FindFirstChild("Handle")
-    if handle then
-        local weld = handle:FindFirstChild("CloneToolWeld")
-        if weld then weld:Destroy() end
-    end
-    if char and char.Parent and tool.Parent then
-        tool.Parent = char
-    end
-    if invisState then
-        invisState.tool = nil
-    end
-end
-
-local function invisCleanup(restoreCharacter)
-    local s = invisState
-    if not s then return end
-    invisState = nil
-    for _, c in ipairs(s.connections) do
-        c:Disconnect()
-    end
-    local char, hum, root = s.char, s.hum, s.root
-    local cloneRoot = s.clone and s.clone:FindFirstChild("HumanoidRootPart")
-    local target = cloneRoot and cloneRoot.CFrame
-
-    invisState = s
-    releaseTool(char)
-    invisState = nil
-
-    for _, track in pairs(s.tracks) do
-        track:Stop(0)
-    end
-    if s.clone then s.clone:Destroy() end
-
-    if restoreCharacter and char and char.Parent and hum and hum.Parent and root and root.Parent then
-        root.Anchored = false
-        root.AssemblyLinearVelocity = Vector3.zero
-        root.AssemblyAngularVelocity = Vector3.zero
-        if target then root.CFrame = target end
-        for inst, props in pairs(s.saved) do
-            if inst.Parent then
-                for name, value in pairs(props) do
-                    inst[name] = value
-                end
-            end
-        end
-        hum.PlatformStand = false
-        hum.Sit = false
-        hum.WalkSpeed = s.walkSpeed
-        hum.JumpPower = s.jumpPower
-        hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-        hum.HipHeight = s.hipHeight
-        task.delay(0.05, function()
-            if hum.Parent then hum.HipHeight = s.hipHeight end
-        end)
-        task.delay(0.2, function()
-            if hum.Parent then hum.HipHeight = s.hipHeight end
-        end)
-        workspace.CurrentCamera.CameraSubject = hum
-    end
-end
-
-local function invisEnable()
-    if invisState then return false end
-    local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    if not hum or not root or hum.Health <= 0 then return false end
-
-    local startCFrame = root.CFrame
-    local wasArchivable = char.Archivable
-    char.Archivable = true
-    local clone = char:Clone()
-    char.Archivable = wasArchivable
-
-    for _, d in ipairs(clone:GetDescendants()) do
-        if d:IsA("LuaSourceContainer") or d:IsA("Tool") or d:IsA("BodyMover") then
-            d:Destroy()
-        end
-    end
-    for _, d in ipairs(clone:GetDescendants()) do
-        if d:IsA("BasePart") then
-            d.Transparency = (d.Name == "HumanoidRootPart") and 1 or 0.5
-            d.CanCollide = true
-            d.Anchored = false
-        elseif d:IsA("Decal") then
-            d.Transparency = 0.5
-        end
-    end
-
-    local cloneRoot = clone:FindFirstChild("HumanoidRootPart")
-    local cloneHum = clone:FindFirstChildOfClass("Humanoid")
-    if not cloneRoot or not cloneHum then
-        clone:Destroy()
-        return false
-    end
-
-    cloneHum.PlatformStand = false
-    cloneHum.AutoRotate = true
-    clone.Parent = workspace
-    cloneRoot.CFrame = startCFrame
-    cloneRoot.AssemblyLinearVelocity = Vector3.zero
-    cloneHum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-
-    local animator = cloneHum:FindFirstChildOfClass("Animator")
-    if not animator then
-        animator = Instance.new("Animator")
-        animator.Parent = cloneHum
-    end
-
-    local tracks = {
-        idle = loadTrack(animator, ANIM_IDS.idle, true),
-        walk = loadTrack(animator, ANIM_IDS.walk, true),
-        jump = loadTrack(animator, ANIM_IDS.jump, false),
-        fall = loadTrack(animator, ANIM_IDS.fall, true),
-    }
-
-    invisState = {
-        char = char, hum = hum, root = root,
-        clone = clone, cloneHum = cloneHum, tracks = tracks,
-        connections = {}, saved = {},
-        walkSpeed = hum.WalkSpeed, jumpPower = hum.JumpPower,
-        hipHeight = hum.HipHeight, current = nil,
-    }
-
-    for _, d in ipairs(char:GetDescendants()) do
-        if d:IsA("BasePart") then
-            invisState.saved[d] = { Transparency = d.Transparency, CanCollide = d.CanCollide }
-            d.Transparency = 1
-            d.CanCollide = false
-        elseif d:IsA("Decal") then
-            invisState.saved[d] = { Transparency = d.Transparency }
-            d.Transparency = 1
-        end
-    end
-
-    local hiddenCFrame = CFrame.new(startCFrame.Position + Vector3.new(0, -500, 0)) * CFrame.Angles(math.pi, 0, 0)
-    invisState.hiddenCFrame = hiddenCFrame
-    root.CFrame = hiddenCFrame
-    root.AssemblyLinearVelocity = Vector3.zero
-    hum.PlatformStand = true
-    hum.WalkSpeed = 0
-    hum.JumpPower = 0
-
-    table.insert(invisState.connections, RunService.Heartbeat:Connect(function()
-        if not invisState or invisState.root ~= root or not root.Parent then return end
-        if root.CFrame.Position ~= invisState.hiddenCFrame.Position or root.AssemblyLinearVelocity.Magnitude > 0.01 then
-            root.CFrame = invisState.hiddenCFrame
-            root.AssemblyLinearVelocity = Vector3.zero
-            root.AssemblyAngularVelocity = Vector3.zero
-        end
-    end))
-
-    workspace.CurrentCamera.CameraSubject = cloneHum
-
-    local tool = char:FindFirstChildOfClass("Tool")
-    if tool then attachTool(tool) end
-
-    table.insert(invisState.connections, char.ChildAdded:Connect(function(child)
-        if child:IsA("Tool") then task.defer(attachTool, child) end
-    end))
-
-    table.insert(invisState.connections, hum.Died:Connect(function()
-        invisCleanup(false)
-        if InvisToggle then
-            invisBusy = true
-            pcall(function() InvisToggle:Set(false) end)
-            invisBusy = false
-        end
-    end))
-
-    table.insert(invisState.connections, RunService.RenderStepped:Connect(function()
-        local s = invisState
-        if not s then return end
-        if not s.clone.Parent or s.cloneHum.Health <= 0 then
-            invisCleanup(true)
-            return
-        end
-        local flyingNow = flying == true
-        if not flyingNow then
-            s.cloneHum:Move(s.hum.MoveDirection, false)
-            s.cloneHum.Jump = UIS:IsKeyDown(Enum.KeyCode.Space) or s.hum.Jump
-        end
-        local want = "idle"
-        local floor = s.cloneHum.FloorMaterial
-        if flyingNow then
-            want = "idle"
-        elseif floor == Enum.Material.Air then
-            want = (s.clone.HumanoidRootPart.AssemblyLinearVelocity.Y > 1) and "jump" or "fall"
-        elseif s.cloneHum.MoveDirection.Magnitude > 0.1 then
-            want = "walk"
-        end
-        if want ~= s.current then
-            if s.current then s.tracks[s.current]:Stop(0.1) end
-            s.tracks[want]:Play(0.1)
-            s.current = want
-        end
-    end))
-
-    return true
-end
-
-Tabs.Invis:Section({ Title = "Invisibility by GeileMeilen" })
-
-InvisToggle = Tabs.Invis:Toggle({
-    Title = "Invisibility (Taste X)",
-    Value = false,
-    Callback = function(value)
-        if invisBusy then return end
-        if value then
-            if not invisEnable() then
-                invisBusy = true
-                pcall(function() InvisToggle:Set(false) end)
-                invisBusy = false
-            end
-        else
-            invisCleanup(true)
-        end
-    end,
-})
-
-Tabs.Invis:Section({ Title = "Invis ESP by GeileMeilen" })
-
-local esp = {
-    enabled = false,
-    normalColor = Color3.fromRGB(168, 85, 247),
-    invisColor = Color3.fromRGB(255, 170, 0),
-    objects = {},
-    folder = nil,
-    conn = nil,
-}
-
-local function isInvisUser(root)
-    return root.CFrame.UpVector.Y < -0.95
-end
-
-local function createEsp(plr)
-    local ghost = Instance.new("Part")
-    ghost.Name = "Ghost_" .. plr.Name
-    ghost.Anchored = true
-    ghost.CanCollide = false
-    ghost.CanQuery = false
-    ghost.CanTouch = false
-    ghost.Transparency = 1
-    ghost.Size = Vector3.new(4, 5, 2)
-    ghost.Parent = esp.folder
-
-    local highlight = Instance.new("Highlight")
-    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-    highlight.FillTransparency = 0.7
-    highlight.OutlineTransparency = 0
-    highlight.Enabled = false
-    highlight.Parent = esp.folder
-
-    local billboard = Instance.new("BillboardGui")
-    billboard.Size = UDim2.new(0, 200, 0, 40)
-    billboard.StudsOffset = Vector3.new(0, 3.5, 0)
-    billboard.AlwaysOnTop = true
-    billboard.Enabled = false
-    billboard.Parent = esp.folder
-
-    local label = Instance.new("TextLabel")
-    label.Size = UDim2.new(1, 0, 1, 0)
-    label.BackgroundTransparency = 1
-    label.Font = Enum.Font.GothamBold
-    label.TextSize = 14
-    label.TextStrokeTransparency = 0
-    label.Parent = billboard
-
-    local obj = { ghost = ghost, highlight = highlight, billboard = billboard, label = label }
-    esp.objects[plr] = obj
-    return obj
-end
-
-local function hideEsp(obj)
-    obj.highlight.Enabled = false
-    obj.billboard.Enabled = false
-    obj.highlight.Adornee = nil
-    obj.billboard.Adornee = nil
-end
-
-local function removeEsp(plr)
-    local obj = esp.objects[plr]
-    if not obj then return end
-    esp.objects[plr] = nil
-    obj.ghost:Destroy()
-    obj.highlight:Destroy()
-    obj.billboard:Destroy()
-end
-
-local function updateEsp()
-    local cam = workspace.CurrentCamera
-    if not cam then return end
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer then
-            local obj = esp.objects[plr] or createEsp(plr)
-            local char = plr.Character
-            local root = char and char:FindFirstChild("HumanoidRootPart")
-            if not root then
-                hideEsp(obj)
-            else
-                local invis = isInvisUser(root)
-                local color = invis and esp.invisColor or esp.normalColor
-                local pos
-                if invis then
-                    pos = root.Position + Vector3.new(0, 80, 0)
-                    obj.ghost.CFrame = CFrame.new(pos)
-                    obj.highlight.Adornee = obj.ghost
-                    obj.billboard.Adornee = obj.ghost
-                else
-                    pos = root.Position
-                    obj.highlight.Adornee = char
-                    obj.billboard.Adornee = char:FindFirstChild("Head") or root
-                end
-                obj.highlight.FillColor = color
-                obj.highlight.OutlineColor = color
-                obj.label.TextColor3 = color
-                obj.label.Text = (invis and "[INVIS] " or "") .. plr.Name .. "\n" .. math.floor((cam.CFrame.Position - pos).Magnitude) .. " studs"
-                obj.highlight.Enabled = true
-                obj.billboard.Enabled = true
-            end
-        end
-    end
-end
-
-local function setEsp(on)
-    if on == esp.enabled then return end
-    esp.enabled = on
-    if on then
-        esp.folder = Instance.new("Folder")
-        esp.folder.Name = "BrookhavenHubESP"
-        esp.folder.Parent = workspace
-        esp.conn = RunService.RenderStepped:Connect(updateEsp)
-    else
-        if esp.conn then
-            esp.conn:Disconnect()
-            esp.conn = nil
-        end
-        for plr in pairs(esp.objects) do
-            removeEsp(plr)
-        end
-        if esp.folder then
-            esp.folder:Destroy()
-            esp.folder = nil
-        end
-    end
-end
-
-Tabs.Invis:Toggle({
-    Title = "ESP (Namen & Invis-Erkennung)",
-    Value = false,
-    Callback = function(value)
-        setEsp(value)
-    end,
-})
-
-Tabs.Invis:ColorPicker({
-    Name = "Farbe: Spieler",
-    Color = esp.normalColor,
-    Callback = function(color)
-        esp.normalColor = color
-    end,
-})
-
-Tabs.Invis:ColorPicker({
-    Name = "Farbe: Invis-Spieler",
-    Color = esp.invisColor,
-    Callback = function(color)
-        esp.invisColor = color
-    end,
-})
-
 Tabs.World:Section({ Title = "Tageszeit" })
 
 Tabs.World:Button({
@@ -2822,11 +3009,21 @@ Tabs.World:Button({
     end,
 })
 
+Tabs.World:Button({
+    Title = "Remove Fog",
+    Desc = "Entfernt den Nebel",
+    Callback = function()
+        Lighting.FogEnd = 1e6
+        Lighting.FogStart = 1e6
+        notify("Welt", "Nebel entfernt")
+    end,
+})
+
 Tabs.Settings:Section({ Title = "Info" })
 
 Tabs.Settings:Paragraph({
     Title = "Credits",
-    Desc = "Brookhaven Hub v" .. Hub.Version .. "\nHover & Fly: CoolStudios\nInvisibility & ESP: GeileMeilen\nWorld Features: Yugeton Hub",
+    Desc = "Brookhaven Hub v" .. Hub.Version .. "\nHover & Original: CoolStudios\nKill & Outfit Stealer: SP Hub / Ares Cloner\nUnban-Methode: NeverMedMs / Bingoo\nProtection: SP Hub Anti-Void/Anti-Fling",
 })
 
 Tabs.Settings:Section({ Title = "Aktionen" })
@@ -2836,9 +3033,12 @@ Tabs.Settings:Button({
     Callback = function()
         stopHover()
         restoreCamera()
-        stopFly()
-        invisCleanup(true)
-        setEsp(false)
+        for _, conn in pairs(Hub.Connections) do
+            pcall(function() conn:Disconnect() end)
+        end
+        Hub.Toggles = {}
+        flingActive = false
+        autoKillActive = false
         notify("Brookhaven Hub", "Alle Features gestoppt")
     end,
 })
@@ -2849,9 +3049,6 @@ Tabs.Settings:Button({
     Callback = function()
         stopHover()
         restoreCamera()
-        stopFly(true)
-        invisCleanup(true)
-        setEsp(false)
 
         for _, conn in pairs(Hub.Connections) do
             pcall(function() conn:Disconnect() end)
@@ -2875,55 +3072,29 @@ Tabs.Settings:Button({
     end,
 })
 
-UserInputService.InputBegan:Connect(function(input, processed)
-    if processed then return end
-    if input.KeyCode == Enum.KeyCode.F then
-        if flying then
-            stopFly()
-            pcall(function() FlyToggle:Set(false) end)
-        else
-            startFly()
-            pcall(function() FlyToggle:Set(true) end)
-        end
-    elseif input.KeyCode == Enum.KeyCode.X then
-        invisBusy = true
-        if invisState then
-            invisCleanup(true)
-            pcall(function() InvisToggle:Set(false) end)
-        else
-            if invisEnable() then
-                pcall(function() InvisToggle:Set(true) end)
-            end
-        end
-        invisBusy = false
-    end
-end)
-
 LocalPlayer.CharacterAdded:Connect(function()
-    if flying then
-        flying = false
-        if flyConn then flyConn:Disconnect() flyConn = nil end
-        detachFly()
-        pcall(function() FlyToggle:Set(false) end)
-    end
     stopHover()
     if autoView then
         task.wait(0.5)
         startView()
     end
+    if Hub.Toggles.AutoUnban then
+        task.wait(1)
+        unbanFromAllHouses()
+    end
 end)
 
 LocalPlayer.CharacterRemoving:Connect(function()
-    invisCleanup(false)
-    pcall(function() InvisToggle:Set(false) end)
     stopHover()
 end)
 
 LocalPlayer.Idled:Connect(function()
-    pcall(function()
-        VirtualUser:CaptureController()
-        VirtualUser:ClickButton2(Vector2.new(0, 0))
-    end)
+    if Hub.Toggles.AntiAFK ~= false then
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.new(0, 0))
+        end)
+    end
 end)
 
 Players.PlayerAdded:Connect(function()
@@ -2941,16 +3112,19 @@ Players.PlayerAdded:Connect(function()
 end)
 
 Players.PlayerRemoving:Connect(function(player)
-    removeEsp(player)
     if hoverSelected == player.Name then
         hoverSelected = nil
         stopHover()
         restoreCamera()
     end
+    flingCooldown[player] = nil
     task.defer(function()
         pcall(function()
             if HoverDropdown and HoverDropdown.Refresh then
                 HoverDropdown:Refresh(getPlayerList())
+            end
+            if OutfitDropdown and OutfitDropdown.Refresh then
+                OutfitDropdown:Refresh(getPlayerList())
             end
         end)
     end)
