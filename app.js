@@ -1,4 +1,3 @@
-
 function slugify(title) {
   return title
     .toLowerCase()
@@ -301,16 +300,47 @@ async function refreshHub() {
 }
 
 function updateHubDetails() {
+  const details = $("hub-details");
   if (!state.current) {
+    if (details) details.hidden = true;
     if ($("hub-selected-title")) $("hub-selected-title").textContent = "Kein Script ausgewählt";
     if ($("hub-selected-file")) $("hub-selected-file").textContent = "";
-    if ($("hub-code")) $("hub-code").textContent = "";
+    if ($("hub-code")) $("hub-code").value = "";
     return;
   }
 
+  if (details) details.hidden = false;
   $("hub-selected-title").textContent = state.current.slug;
   $("hub-selected-file").textContent = state.current.name;
-  $("hub-code").textContent = getSelectedScriptCode();
+  $("hub-code").value = getSelectedScriptCode();
+}
+
+async function executeHubScript() {
+  if (!state.supabase) {
+    setElementStatus("hub-status", "Verbinde zuerst Supabase im Bridge-Tab.", "err");
+    return;
+  }
+
+  if (!state.current) {
+    setElementStatus("hub-status", "Wähle zuerst ein Script aus.", "err");
+    return;
+  }
+
+  const rawUrl = GitHub.rawUrl(state.current.slug);
+  const { error } = await state.supabase
+    .from("bridge_messages")
+    .insert({
+      client_name: "CoolStudios Website",
+      message: rawUrl,
+      message_type: "execute"
+    });
+
+  if (error) {
+    setElementStatus("hub-status", error.message, "err");
+    return;
+  }
+
+  setElementStatus("hub-status", `Execute für ${state.current.name} an Bridge gesendet.`, "ok");
 }
 
 async function connectSupabase() {
@@ -342,17 +372,18 @@ async function connectSupabase() {
         },
         payload => {
           const row = payload.new;
-          $("bridge-message-preview").textContent =
+          $("bridge-message-preview").value =
             `${row.client_name}: ${row.message}`.slice(0, 1000);
 
           if (row.message_type === "status") {
             state.bridgeClient = row.client_name;
-            $("bridge-client-name").textContent = row.client_name;
+            $("bridge-client-name").value = row.client_name;
           }
         }
       )
       .subscribe(status => {
         if (status === "SUBSCRIBED") {
+          $("bridge-indicator").classList.add("online");
           $("bridge-indicator").textContent = "Supabase verbunden";
           $("bridge-status-title").textContent = "Realtime verbunden";
           $("bridge-status-text").textContent = SUPABASE_URL;
@@ -378,11 +409,12 @@ async function disconnectBridge() {
     state.bridge = null;
   }
 
+  $("bridge-indicator").classList.remove("online");
   $("bridge-indicator").textContent = "Nicht verbunden";
   $("bridge-status-title").textContent = "Getrennt";
   $("bridge-status-text").textContent = "Keine aktive Verbindung";
   $("bridge-status-badge").textContent = "Offline";
-  $("bridge-client-name").textContent = "Nicht verbunden";
+  $("bridge-client-name").value = "";
   setElementStatus("bridge-status", "Verbindung getrennt.");
 }
 
@@ -482,6 +514,10 @@ window.addEventListener("DOMContentLoaded", () => {
 
   if ($("hub-delete-btn")) {
     $("hub-delete-btn").onclick = deleteScript;
+  }
+
+  if ($("hub-run-btn")) {
+    $("hub-run-btn").onclick = executeHubScript;
   }
 
   if ($("hub-execute-btn")) {
