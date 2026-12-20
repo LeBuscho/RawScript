@@ -13,12 +13,17 @@ function slugify(title) {
     .slice(0, 80);
 }
 
+const SUPABASE_URL = "https://kkuoosntuxrjgfonczvj.supabase.co";
+const SUPABASE_KEY = "DEIN_SB_PUBLISHABLE_KEY";
+
 const state = {
   scripts: [],
   current: null,
   editor: null,
   bridge: null,
-  bridgeClient: "Nicht verbunden"
+  bridgeClient: "Nicht verbunden",
+  supabase: null,
+  realtimeChannel: null
 };
 
 function $(id) {
@@ -308,84 +313,104 @@ function updateHubDetails() {
   $("hub-code").textContent = getSelectedScriptCode();
 }
 
-async function connectBridge() {
-  const address = $("bridge-address").value.trim();
-
-  if (!address.startsWith("ws://localhost:") && !address.startsWith("ws://127.0.0.1:")) {
-    setElementStatus("bridge-status", "Bitte eine lokale WebSocket-Adresse verwenden.", "err");
+async function connectSupabase() {
+  if (!window.supabase || !window.supabase.createClient) {
+    setElementStatus("bridge-status", "Supabase-Bibliothek fehlt. Bitte das Supabase-Script in index.html einbinden.", "err");
     return;
   }
 
-  if (state.bridge && state.bridge.readyState === WebSocket.OPEN) {
-    state.bridge.close();
+  if (!SUPABASE_KEY || SUPABASE_KEY === "DEIN_SB_PUBLISHABLE_KEY") {
+    setElementStatus("bridge-status", "Bitte zuerst deinen Supabase Publishable Key eintragen.", "err");
+    return;
   }
 
   try {
-    const socket = new WebSocket(address);
-    state.bridge = socket;
+    state.supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-    $("bridge-indicator").textContent = "Verbindung wird hergestellt…";
-    $("bridge-status-title").textContent = "Verbinde…";
-    $("bridge-status-text").textContent = address;
+    if (state.realtimeChannel) {
+      await state.supabase.removeChannel(state.realtimeChannel);
+    }
 
-    socket.onopen = () => {
-      $("bridge-indicator").textContent = "Verbunden";
-      $("bridge-status-title").textContent = "Bridge verbunden";
-      $("bridge-status-text").textContent = address;
-      $("bridge-status-badge").textContent = "Online";
-      setElementStatus("bridge-status", "WebSocket-Verbindung hergestellt.", "ok");
-    };
+    state.realtimeChannel = state.supabase
+      .channel("bridge-messages")
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "bridge_messages"
+        },
+        payload => {
+          const row = payload.new;
+          $("bridge-message-preview").textContent =
+            `${row.client_name}: ${row.message}`.slice(0, 1000);
 
-    socket.onmessage = event => {
-      const message = String(event.data);
-      $("bridge-message-preview").textContent = message.slice(0, 1000);
-
-      if (message.startsWith("name-")) {
-        state.bridgeClient = message.slice(5);
-        $("bridge-client-name").textContent = state.bridgeClient;
-      }
-    };
-
-    socket.onerror = () => {
-      setElementStatus("bridge-status", "WebSocket-Verbindung fehlgeschlagen.", "err");
-    };
-
-    socket.onclose = () => {
-      $("bridge-indicator").textContent = "Nicht verbunden";
-      $("bridge-status-title").textContent = "Bridge getrennt";
-      $("bridge-status-text").textContent = "Keine aktive Verbindung";
-      $("bridge-status-badge").textContent = "Offline";
-      $("bridge-client-name").textContent = "Nicht verbunden";
-      setElementStatus("bridge-status", "Verbindung geschlossen.");
-    };
+          if (row.message_type === "status") {
+            state.bridgeClient = row.client_name;
+            $("bridge-client-name").textContent = row.client_name;
+          }
+        }
+      )
+      .subscribe(status => {
+        if (status === "SUBSCRIBED") {
+          $("bridge-indicator").textContent = "Supabase verbunden";
+          $("bridge-status-title").textContent = "Realtime verbunden";
+          $("bridge-status-text").textContent = SUPABASE_URL;
+          $("bridge-status-badge").textContent = "Online";
+          setElementStatus("bridge-status", "Supabase Realtime ist verbunden.", "ok");
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setElementStatus("bridge-status", "Supabase Realtime-Verbindung fehlgeschlagen.", "err");
+        }
+      });
   } catch (err) {
     setElementStatus("bridge-status", err.message, "err");
   }
 }
 
-function disconnectBridge() {
+async function disconnectBridge() {
+  if (state.realtimeChannel && state.supabase) {
+    await state.supabase.removeChannel(state.realtimeChannel);
+    state.realtimeChannel = null;
+  }
+
   if (state.bridge) {
     state.bridge.close();
     state.bridge = null;
   }
+
+  $("bridge-indicator").textContent = "Nicht verbunden";
+  $("bridge-status-title").textContent = "Getrennt";
+  $("bridge-status-text").textContent = "Keine aktive Verbindung";
+  $("bridge-status-badge").textContent = "Offline";
+  $("bridge-client-name").textContent = "Nicht verbunden";
+  setElementStatus("bridge-status", "Verbindung getrennt.");
 }
 
-function sendBridgePreview() {
+async function sendBridgePreview() {
+  if (!state.supabase) {
+    setElementStatus("hub-status", "Verbinde zuerst Supabase im Bridge-Tab.", "err");
+    return;
+  }
+
   if (!state.current) {
     setElementStatus("hub-status", "Wähle zuerst ein Script aus.", "err");
     return;
   }
 
-  if (!state.bridge || state.bridge.readyState !== WebSocket.OPEN) {
-    setElementStatus("hub-status", "Keine aktive Bridge-Verbindung.", "err");
+  const { error } = await state.supabase
+    .from("bridge_messages")
+    .insert({
+      client_name: "CoolStudios Website",
+      message: `Vorschau angefordert: ${state.current.name}`,
+      message_type: "preview"
+    });
+
+  if (error) {
+    setElementStatus("hub-status", error.message, "err");
     return;
   }
 
-  setElementStatus(
-    "hub-status",
-    "Die Bridge ist verbunden. Automatische Ausführung empfangener Lua-Dateien wird nicht unterstützt.",
-    "err"
-  );
+  setElementStatus("hub-status", "Script-Vorschau-Anfrage wurde über Supabase gesendet.", "ok");
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -464,7 +489,7 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 
   if ($("bridge-connect-btn")) {
-    $("bridge-connect-btn").onclick = connectBridge;
+    $("bridge-connect-btn").onclick = connectSupabase;
   }
 
   if ($("bridge-disconnect-btn")) {
