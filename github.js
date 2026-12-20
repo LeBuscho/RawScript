@@ -1,3 +1,4 @@
+
 const GitHub = {
   cfg() {
     return {
@@ -77,7 +78,7 @@ const GitHub = {
 
     try {
       const data = await this.request(
-        `/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/scripts?ref=${encodeURIComponent(c.branch)}`
+        `/repos/${c.owner}/${c.repo}/contents/scripts?ref=${encodeURIComponent(c.branch)}`
       );
 
       if (!Array.isArray(data)) return [];
@@ -109,7 +110,7 @@ const GitHub = {
     const safePath = path.split("/").map(encodeURIComponent).join("/");
 
     const data = await this.request(
-      `/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/${safePath}?ref=${encodeURIComponent(c.branch)}`
+      `/repos/${c.owner}/${c.repo}/contents/${safePath}?ref=${encodeURIComponent(c.branch)}`
     );
 
     let content = data.content || "";
@@ -148,7 +149,7 @@ const GitHub = {
     }
 
     return this.request(
-      `/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/${safePath}`,
+      `/repos/${c.owner}/${c.repo}/contents/${safePath}`,
       {
         method: "PUT",
         headers: {
@@ -164,7 +165,7 @@ const GitHub = {
     const safePath = path.split("/").map(encodeURIComponent).join("/");
 
     return this.request(
-      `/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/${safePath}`,
+      `/repos/${c.owner}/${c.repo}/contents/${safePath}`,
       {
         method: "DELETE",
         headers: {
