@@ -135,7 +135,7 @@ print("Hello")
               <button class="btn btn-primary" id="hub-edit-btn" type="button">Im Editor öffnen</button>
             </div>
             <div class="actions">
-              <button class="btn btn-primary" id="hub-execute-btn" type="button">Execute</button>
+              <button class="btn btn-primary" id="hub-execute-btn" type="button">Vorschau-Anfrage</button>
               <button class="btn btn-danger" id="hub-delete-btn" type="button">Löschen</button>
             </div>
             <p id="hub-status" class="status" role="status" aria-live="polite"></p>
@@ -151,15 +151,11 @@ print("Hello")
           <span id="bridge-status-badge" class="badge">Nicht verbunden</span>
         </div>
         <div class="panel-b">
-          <div class="field">
-            <label for="bridge-address">Lokale WebSocket-Adresse</label>
-            <input id="bridge-address" type="text" value="ws://localhost:8766" />
-          </div>
           <div class="bridge-card">
             <span id="bridge-indicator" class="bridge-indicator"></span>
             <div>
               <h3 id="bridge-status-title">Nicht verbunden</h3>
-              <p id="bridge-status-text" class="hint">Starte deinen lokalen Bridge-Server und prüfe anschließend die Verbindung.</p>
+              <p id="bridge-status-text" class="hint">Verbinde dich mit Supabase Realtime.</p>
             </div>
           </div>
           <div class="field">
@@ -167,7 +163,7 @@ print("Hello")
             <input id="bridge-client-name" type="text" readonly placeholder="Noch kein Client verbunden" />
           </div>
           <div class="actions">
-            <button class="btn btn-primary" id="bridge-connect-btn" type="button">Verbinden</button>
+            <button class="btn btn-primary" id="bridge-connect-btn" type="button">Mit Supabase verbinden</button>
             <button class="btn" id="bridge-disconnect-btn" type="button">Trennen</button>
           </div>
           <div class="field">
@@ -183,7 +179,7 @@ print("Hello")
   <div class="modal-bg" id="settings-modal">
     <div class="modal">
       <h3>GitHub verbinden</h3>
-      <p>Die Website selbst ist statisch. Scripts werden als echte Dateien in dein Repository geschrieben, damit GitHub Pages und Raw-Links funktionieren.</p>
+      <p>Die Website selbst ist statisch. Scripts werden als Dateien in dein Repository geschrieben.</p>
       <div class="field">
         <label for="cfg-owner">GitHub-Benutzername</label>
         <input id="cfg-owner" type="text" placeholder="DeinUsername" />
@@ -218,6 +214,7 @@ print("Hello")
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closebrackets.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/show-hint.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/anyword-hint.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="github.js"></script>
   <script src="app.js"></script>
 </body>
