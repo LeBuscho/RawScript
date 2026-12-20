@@ -12,7 +12,7 @@ function slugify(title) {
     .slice(0, 80);
 }
 
-const SUPABASE_URL = "https://kkuoosntuxrjgfonczvj.supabase.co";
+const SUPABASE_URL = "https://supabase.co";
 const SUPABASE_KEY = "sb_publishable_cibbBBJx5utnjqpZSOXAjg_f9zjvfxG";
 
 const state = {
@@ -300,19 +300,17 @@ async function refreshHub() {
 }
 
 function updateHubDetails() {
-  const details = $("hub-details");
+  if ($("hub-details")) $("hub-details").hidden = !state.current;
   if (!state.current) {
-    if (details) details.hidden = true;
     if ($("hub-selected-title")) $("hub-selected-title").textContent = "Kein Script ausgewählt";
     if ($("hub-selected-file")) $("hub-selected-file").textContent = "";
-    if ($("hub-code")) $("hub-code").value = "";
+    if ($("hub-code")) $("hub-code").textContent = "";
     return;
   }
 
-  if (details) details.hidden = false;
   $("hub-selected-title").textContent = state.current.slug;
   $("hub-selected-file").textContent = state.current.name;
-  $("hub-code").value = getSelectedScriptCode();
+  $("hub-code").textContent = getSelectedScriptCode();
 }
 
 async function executeHubScript() {
@@ -326,12 +324,11 @@ async function executeHubScript() {
     return;
   }
 
-  const rawUrl = GitHub.rawUrl(state.current.slug);
   const { error } = await state.supabase
     .from("bridge_messages")
     .insert({
       client_name: "CoolStudios Website",
-      message: rawUrl,
+      message: GitHub.rawUrl(state.current.slug),
       message_type: "execute"
     });
 
@@ -340,7 +337,7 @@ async function executeHubScript() {
     return;
   }
 
-  setElementStatus("hub-status", `Execute für ${state.current.name} an Bridge gesendet.`, "ok");
+  setElementStatus("hub-status", `Execute für ${state.current.name} gesendet.`, "ok");
 }
 
 async function connectSupabase() {
@@ -372,7 +369,7 @@ async function connectSupabase() {
         },
         payload => {
           const row = payload.new;
-          $("bridge-message-preview").value =
+          $("bridge-message-preview").textContent =
             `${row.client_name}: ${row.message}`.slice(0, 1000);
 
           if (row.message_type === "status") {
@@ -383,7 +380,6 @@ async function connectSupabase() {
       )
       .subscribe(status => {
         if (status === "SUBSCRIBED") {
-          $("bridge-indicator").classList.add("online");
           $("bridge-indicator").textContent = "Supabase verbunden";
           $("bridge-status-title").textContent = "Realtime verbunden";
           $("bridge-status-text").textContent = SUPABASE_URL;
@@ -409,7 +405,6 @@ async function disconnectBridge() {
     state.bridge = null;
   }
 
-  $("bridge-indicator").classList.remove("online");
   $("bridge-indicator").textContent = "Nicht verbunden";
   $("bridge-status-title").textContent = "Getrennt";
   $("bridge-status-text").textContent = "Keine aktive Verbindung";
