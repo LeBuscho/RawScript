@@ -14,7 +14,7 @@ function slugify(title) {
 }
 
 const SUPABASE_URL = "https://kkuoosntuxrjgfonczvj.supabase.co";
-const SUPABASE_KEY = "DEIN_SB_PUBLISHABLE_KEY";
+const SUPABASE_KEY = "sb_publishable_cibbBBJx5utnjqpZSOXAjg_f9zjvfxG";
 
 const state = {
   scripts: [],
