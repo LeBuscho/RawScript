@@ -159,7 +159,6 @@ local seatMaxSpeed = 200
 local seatTorque = 200
 
 local vehicleFlingOn = false
-local vehicleFlingTarget = nil
 local vehicleFlingConn = nil
 local vehicleFlingVel = nil
 
@@ -790,33 +789,13 @@ stopVehicleFly = function()
     end
 end
 
-local function getFlingTargetRoot()
-    if selectedPlayer and selectedPlayer ~= "Niemand" then
-        local player = Players:FindFirstChild(selectedPlayer)
-        if player and player.Character then
-            return player.Character:FindFirstChild("HumanoidRootPart")
-        end
-    end
-    local aimed = getAimedObject()
-    if aimed and aimed:IsA("Model") then
-        return aimed:FindFirstChild("HumanoidRootPart")
-    end
-    return nil
-end
-
 local function startVehicleFling()
     local seat = getSeat()
     if not seat then
         notify("Vehicle Fling", "Du sitzt in keinem Auto")
         return
     end
-    local targetRoot = getFlingTargetRoot()
-    if not targetRoot then
-        notify("Vehicle Fling", "Kein Ziel gefunden")
-        return
-    end
     vehicleFlingOn = true
-    vehicleFlingTarget = targetRoot
     local V9E9 = Vector3.one * 9e9
     local V31 = Vector3.one * 31
     vehicleFlingVel = Instance.new("BodyVelocity")
@@ -829,21 +808,19 @@ local function startVehicleFling()
             return
         end
         local currentSeat = getSeat()
-        if not currentSeat or not vehicleFlingTarget or not vehicleFlingTarget.Parent then
+        if not currentSeat then
             stopVehicleFling()
             return
         end
         pcall(function()
             currentSeat.Velocity = V31
-            currentSeat.CFrame = vehicleFlingTarget.CFrame
         end)
     end)
-    notify("Vehicle Fling", "An | Ziel: " .. (vehicleFlingTarget.Parent and vehicleFlingTarget.Parent.Name or "?"), 3)
+    notify("Vehicle Fling", "An", 3)
 end
 
 stopVehicleFling = function()
     vehicleFlingOn = false
-    vehicleFlingTarget = nil
     if vehicleFlingConn then
         vehicleFlingConn:Disconnect()
         vehicleFlingConn = nil
@@ -1447,7 +1424,7 @@ FahrzeugTab:CreateToggle({
 
 FahrzeugTab:CreateParagraph({
     Title = "Vehicle Fling",
-    Content = "Auto erkennt Seat und Ziel (ausgewählter Spieler oder Fadenkreuz). Flings das Auto zum Ziel mit hoher Velocity."
+    Content = "Setzt extreme Velocity auf den Seat. Kein Ziel nötig. Auto fliegt weg."
 })
 
 FahrzeugTab:CreateButton({
