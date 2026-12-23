@@ -71,10 +71,19 @@ local function isWheelPart(part)
     if not part or not part:IsA("BasePart") then
         return false
     end
-    local name = string.lower(part.Name)
-    return string.find(name, "wheel") ~= nil
-        or string.find(name, "tire") ~= nil
-        or string.find(name, "rad") ~= nil
+    local current = part
+    while current and current ~= workspace do
+        local n = string.lower(current.Name)
+        if string.find(n, "wheel", 1, true)
+            or string.find(n, "tire", 1, true)
+            or string.find(n, "tyre", 1, true)
+            or string.find(n, "reifen", 1, true)
+            or string.find(n, "rad", 1, true) then
+            return true
+        end
+        current = current.Parent
+    end
+    return false
 end
 
 local function zeroVel(model)
@@ -184,6 +193,29 @@ local ramTimeout = 15
 local ramReenterOn = false
 local ramMode = "Auto"
 local ramLastMode = "-"
+
+local touchFlingOn = false
+local walkFlingOn = false
+local touchFlingVelocity = 1300
+local touchFlingDuration = 0.1
+local autoReenterOn = true
+
+local tfState = "idle"
+local tfVelocityStart = 0
+local tfVehicle = nil
+local tfSeat = nil
+local tfCFrame = nil
+local tfContactLost = nil
+local tfTouching = false
+local tfConns = {}
+local tfConnsVehicle = nil
+
+local wfTargetPart = nil
+local wfTouching = false
+local wfStart = 0
+local wfContactLost = nil
+local wfConns = {}
+local wfConnsChar = nil
 
 local lastVehicle = nil
 
@@ -449,48 +481,6 @@ local function getAimedObject()
         return model
     end
     return result.Instance
-end
-
-local function getAimedVehicleDirect()
-    local camera = getCamera()
-    if not camera then
-        return nil
-    end
-    local rayParams = RaycastParams.new()
-    rayParams.FilterType = Enum.RaycastFilterType.Exclude
-    local exclude = { espFolder, vehicleEspFolder, freecamPart, camPart }
-    local char = getChar()
-    if char then
-        table.insert(exclude, char)
-    end
-    rayParams.FilterDescendantsInstances = exclude
-    local result = workspace:Raycast(
-        camera.CFrame.Position,
-        camera.CFrame.LookVector * aimRange,
-        rayParams
-    )
-    if not result then
-        return nil
-    end
-    local current = result.Instance
-    while current and current ~= workspace do
-        if current:IsA("Model") then
-            local seat = current:FindFirstChildWhichIsA("VehicleSeat", true)
-                or current:FindFirstChildWhichIsA("Seat", true)
-            local hasWheels = false
-            for _, part in ipairs(current:GetDescendants()) do
-                if isWheelPart(part) then
-                    hasWheels = true
-                    break
-                end
-            end
-            if seat or hasWheels then
-                return current
-            end
-        end
-        current = current.Parent
-    end
-    return nil
 end
 
 stopMove = function()
@@ -1155,6 +1145,349 @@ local function ramTargetPlayer()
     end
 end
 
+local function getFlyDir()
+    local camera = getCamera()
+    local dir
+    if camera then
+        dir = camera.CFrame.LookVector
+        dir = Vector3.new(dir.X, 0, dir.Z)
+    end
+    if not dir or dir.Magnitude < 0.05 then
+        dir = Vector3.new(0, 1, 0)
+    end
+    return dir.Unit
+end
+
+local function tfDisconnect()
+    for _, conn in ipairs(tfConns) do
+        pcall(function()
+            conn:Disconnect()
+        end)
+    end
+    tfConns = {}
+    tfConnsVehicle = nil
+end
+
+local function tfResolveTarget(hit)
+    if not hit then
+        return false
+    end
+    if tfVehicle and hit:IsDescendantOf(tfVehicle) then
+        return false
+    end
+    local char = hit:FindFirstAncestorOfClass("Model")
+    if char and char:FindFirstChildOfClass("Humanoid") then
+        return true
+    end
+    if hit:IsA("BasePart") and not hit.Anchored then
+        return true
+    end
+    return false
+end
+
+local function tfAnchor(vehicle)
+    for _, part in ipairs(vehicle:GetDescendants()) do
+        if part:IsA("BasePart") and not part.Anchored then
+            pcall(function()
+                part.Anchored = true
+            end)
+        end
+    end
+end
+
+local function tfUnanchor(vehicle)
+    for _, part in ipairs(vehicle:GetDescendants()) do
+        if part:IsA("BasePart") then
+            pcall(function()
+                part.Anchored = false
+            end)
+        end
+    end
+end
+
+local function tfUnanchorChar(char)
+    for _, p in ipairs(char:GetDescendants()) do
+        if p:IsA("BasePart") then
+            p.Anchored = false
+        end
+    end
+end
+
+local function tfReenter()
+    if not autoReenterOn or not tfSeat or not tfSeat.Parent then
+        return
+    end
+    local hum = getHum()
+    local char = getChar()
+    if not hum or not char then
+        return
+    end
+    task.spawn(function()
+        local root = getRoot()
+        if root and tfSeat then
+            char:PivotTo(tfSeat.CFrame * CFrame.new(0, 1, 0))
+        end
+        task.wait(0.1)
+        pcall(function()
+            tfSeat:Sit(hum)
+        end)
+    end)
+end
+
+local function tfReset()
+    local char = getChar()
+    if char then
+        tfUnanchorChar(char)
+    end
+    if tfVehicle then
+        local movePart = getMovePart(tfVehicle)
+        if movePart then
+            pcall(function()
+                movePart.AssemblyLinearVelocity = Vector3.zero
+                movePart.AssemblyAngularVelocity = Vector3.zero
+            end)
+        end
+        tfUnanchor(tfVehicle)
+    end
+    tfReenter()
+    tfState = "idle"
+    tfTouching = false
+    tfContactLost = nil
+end
+
+local function tfBind()
+    tfDisconnect()
+    local vehicle = getVehicle()
+    if not vehicle then
+        return
+    end
+    for _, part in ipairs(vehicle:GetDescendants()) do
+        if part:IsA("BasePart") then
+            local conn = part.Touched:Connect(function(hit)
+                if not touchFlingOn then
+                    return
+                end
+                if not tfResolveTarget(hit) then
+                    return
+                end
+                if tfState == "idle" then
+                    local hum = getHum()
+                    local char = getChar()
+                    if hum and char then
+                        tfCFrame = char:GetPivot()
+                        tfVehicle = vehicle
+                        tfSeat = hum.SeatPart
+                        pcall(function()
+                            hum.Sit = false
+                        end)
+                        for _, p in ipairs(char:GetDescendants()) do
+                            if p:IsA("BasePart") then
+                                p.Anchored = true
+                            end
+                        end
+                        task.defer(function()
+                            local movePart = getMovePart(vehicle)
+                            if movePart then
+                                pcall(function()
+                                    movePart.Anchored = false
+                                    movePart.AssemblyLinearVelocity = getFlyDir() * touchFlingVelocity
+                                end)
+                                tfState = "velocity"
+                                tfVelocityStart = os.clock()
+                                tfContactLost = nil
+                            end
+                        end)
+                    end
+                end
+                tfTouching = true
+            end)
+            table.insert(tfConns, conn)
+        end
+    end
+    tfConnsVehicle = vehicle
+end
+
+local function tfTick()
+    if not touchFlingOn then
+        return
+    end
+    local char = getChar()
+    local now = os.clock()
+    if tfState == "velocity" then
+        if char then
+            for _, p in ipairs(char:GetDescendants()) do
+                if p:IsA("BasePart") then
+                    p.Velocity = Vector3.zero
+                    p.RotVelocity = Vector3.zero
+                end
+            end
+        end
+        local movePart = tfVehicle and getMovePart(tfVehicle)
+        if movePart and tfTouching then
+            tfContactLost = nil
+            if now - tfVelocityStart >= touchFlingDuration then
+                pcall(function()
+                    movePart.AssemblyLinearVelocity = Vector3.zero
+                    movePart.AssemblyAngularVelocity = Vector3.zero
+                end)
+                tfAnchor(tfVehicle)
+                tfState = "anchored"
+            end
+        else
+            tfContactLost = tfContactLost or now
+            if now - tfContactLost > 0.05 then
+                tfReset()
+            end
+        end
+    elseif tfState == "anchored" then
+        if not tfTouching then
+            tfContactLost = tfContactLost or now
+            if now - tfContactLost > 0.05 then
+                tfReset()
+            end
+        else
+            tfContactLost = nil
+        end
+    end
+    tfTouching = false
+end
+
+local function stopTouchFling()
+    touchFlingOn = false
+    tfDisconnect()
+    tfReset()
+    tfVehicle = nil
+    tfSeat = nil
+end
+
+local function wfResolveTarget(hit)
+    if not hit then
+        return false
+    end
+    local myChar = getChar()
+    if myChar and (hit == myChar or hit:IsDescendantOf(myChar)) then
+        return false
+    end
+    if hit:IsA("BasePart") and not hit.Anchored then
+        return true
+    end
+    return false
+end
+
+local function wfDisconnect()
+    for _, conn in ipairs(wfConns) do
+        pcall(function()
+            conn:Disconnect()
+        end)
+    end
+    wfConns = {}
+    wfConnsChar = nil
+end
+
+local function wfBind()
+    wfDisconnect()
+    local char = getChar()
+    if not char then
+        return
+    end
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") then
+            local conn = part.Touched:Connect(function(hit)
+                if not walkFlingOn then
+                    return
+                end
+                if not wfResolveTarget(hit) then
+                    return
+                end
+                local now = os.clock()
+                if wfTargetPart == nil or now - wfStart > touchFlingDuration then
+                    local targetPart = hit
+                    local model = hit:FindFirstAncestorOfClass("Model")
+                    if model and model:FindFirstChildOfClass("Humanoid") then
+                        targetPart = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+                    end
+                    local dir = getFlyDir()
+                    pcall(function()
+                        targetPart.AssemblyLinearVelocity = dir * touchFlingVelocity
+                    end)
+                    wfTargetPart = targetPart
+                    local root = getRoot()
+                    if root then
+                        pcall(function()
+                            root.AssemblyLinearVelocity = dir * touchFlingVelocity
+                        end)
+                    end
+                    wfStart = now
+                end
+                wfTouching = true
+                wfContactLost = nil
+            end)
+            table.insert(wfConns, conn)
+        end
+    end
+    wfConnsChar = char
+end
+
+local function wfReset()
+    if wfTargetPart then
+        pcall(function()
+            wfTargetPart.AssemblyLinearVelocity = Vector3.zero
+            wfTargetPart.AssemblyAngularVelocity = Vector3.zero
+        end)
+    end
+    local root = getRoot()
+    if root then
+        pcall(function()
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+        end)
+    end
+    wfTargetPart = nil
+    wfTouching = false
+    wfContactLost = nil
+end
+
+local function wfTick()
+    if not walkFlingOn then
+        return
+    end
+    local now = os.clock()
+    if wfTargetPart then
+        if wfTouching then
+            wfContactLost = nil
+            if now - wfStart >= touchFlingDuration then
+                wfReset()
+            end
+        else
+            wfContactLost = wfContactLost or now
+            if now - wfContactLost > 0.05 then
+                wfReset()
+            end
+        end
+        wfTouching = false
+    end
+end
+
+local function stopWalkFling()
+    walkFlingOn = false
+    wfDisconnect()
+    wfReset()
+end
+
+local function stopVehicleNoclip()
+    vehicleNoclipOn = false
+    local vehicle = getVehicle()
+    if vehicle then
+        for _, part in ipairs(vehicle:GetDescendants()) do
+            if part:IsA("BasePart") and not isWheelPart(part) then
+                pcall(function()
+                    part.CanCollide = true
+                end)
+            end
+        end
+    end
+end
+
 InfoTab:CreateParagraph({
     Title = "Universal Turbo v8.4.1",
     Content = "by CoolStudios"
@@ -1162,7 +1495,7 @@ InfoTab:CreateParagraph({
 
 InfoTab:CreateParagraph({
     Title = "Hotkeys",
-    Content = "B = Rammen | H = Auto zu dir | C = Objekte | V = WalkFly | M = Masse | N = Anti Überfahren | X = Panik | L = Fly2 | K = Zerstören | F = Boost | G = Bremse | Shift+P = Freecam | J = Vehicle Fly"
+    Content = "B = Rammen | H = Auto zu dir | C = Objekte | V = WalkFly | M = Masse | N = Anti Überfahren | X = Panik | L = Fly2 | K = Zerstören | F = Boost | G = Bremse | Shift+P = Freecam | J = Vehicle Fly | T = Touch Fling | Y = Walk Fling | U = Vehicle Noclip"
 })
 
 SchutzTab:CreateToggle({
@@ -1440,10 +1773,76 @@ FahrzeugTab:CreateSlider({
 })
 
 FahrzeugTab:CreateToggle({
-    Name = "Vehicle Noclip",
+    Name = "Vehicle Noclip (U)",
     CurrentValue = false,
     Callback = function(value)
-        vehicleNoclipOn = value
+        if value then
+            vehicleNoclipOn = true
+        else
+            stopVehicleNoclip()
+        end
+    end
+})
+
+FahrzeugTab:CreateParagraph({
+    Title = "Touch Fling (T)",
+    Content = "Bei Beruehrung von Spieler/Auto: du wirst aus dem Sitz geholt und eingefroren, das Auto bekommt Velocity. Nach der Dauer oder Kontaktende: Velocity 0, Reset und du steigst automatisch wieder ein."
+})
+
+FahrzeugTab:CreateToggle({
+    Name = "Touch Fling (T)",
+    CurrentValue = false,
+    Callback = function(value)
+        if value then
+            touchFlingOn = true
+        else
+            stopTouchFling()
+        end
+    end
+})
+
+FahrzeugTab:CreateToggle({
+    Name = "Auto wieder einsteigen",
+    CurrentValue = true,
+    Callback = function(value)
+        autoReenterOn = value
+    end
+})
+
+FahrzeugTab:CreateParagraph({
+    Title = "Walk Fling (Y)",
+    Content = "Triffst du beim Laufen etwas, fliegst DU zusammen mit dem Ziel weg. Nach der Dauer oder Kontaktende wird alles auf 0 gesetzt."
+})
+
+FahrzeugTab:CreateToggle({
+    Name = "Walk Fling (Y)",
+    CurrentValue = false,
+    Callback = function(value)
+        if value then
+            walkFlingOn = true
+        else
+            stopWalkFling()
+        end
+    end
+})
+
+FahrzeugTab:CreateSlider({
+    Name = "Fling Velocity (T/Y)",
+    Range = {100, 5000},
+    Increment = 100,
+    CurrentValue = 1300,
+    Callback = function(value)
+        touchFlingVelocity = value
+    end
+})
+
+FahrzeugTab:CreateSlider({
+    Name = "Velocity Dauer (T/Y)",
+    Range = {0.01, 0.5},
+    Increment = 0.01,
+    CurrentValue = 0.1,
+    Callback = function(value)
+        touchFlingDuration = value
     end
 })
 
@@ -1921,6 +2320,33 @@ UserInputService.InputBegan:Connect(function(input, processed)
             startVehicleFly()
         end
     end
+    if input.KeyCode == Enum.KeyCode.T then
+        if touchFlingOn then
+            stopTouchFling()
+            notify("Touch Fling", "Aus", 3)
+        else
+            touchFlingOn = true
+            notify("Touch Fling", "An", 3)
+        end
+    end
+    if input.KeyCode == Enum.KeyCode.Y then
+        if walkFlingOn then
+            stopWalkFling()
+            notify("Walk Fling", "Aus", 3)
+        else
+            walkFlingOn = true
+            notify("Walk Fling", "An", 3)
+        end
+    end
+    if input.KeyCode == Enum.KeyCode.U then
+        if vehicleNoclipOn then
+            stopVehicleNoclip()
+            notify("Vehicle Noclip", "Aus", 3)
+        else
+            vehicleNoclipOn = true
+            notify("Vehicle Noclip", "An", 3)
+        end
+    end
     if input.KeyCode == Enum.KeyCode.F then
         local vehicle = getVehicle()
         local movePart = vehicle and getMovePart(vehicle)
@@ -2059,6 +2485,30 @@ RunService.Heartbeat:Connect(function(dt)
     if launchCarsOnTouch and not freecamOn and not ramRunning then
         checkCarTouch()
     end
+    if touchFlingOn then
+        local vehicle = getVehicle()
+        if vehicle and vehicle ~= tfConnsVehicle then
+            tfBind()
+        end
+        tfTick()
+    end
+    if walkFlingOn then
+        local char = getChar()
+        if char and char ~= wfConnsChar then
+            wfBind()
+        end
+        wfTick()
+    end
+    if vehicleNoclipOn then
+        local vehicle = getVehicle()
+        if vehicle then
+            for _, part in ipairs(vehicle:GetDescendants()) do
+                if part:IsA("BasePart") and not isWheelPart(part) and part.CanCollide then
+                    part.CanCollide = false
+                end
+            end
+        end
+    end
     if vehicleHoverOn and getSeat() and not ramRunning then
         local vehicle = getVehicle()
         local movePart = vehicle and getMovePart(vehicle)
@@ -2122,6 +2572,10 @@ RunService.Heartbeat:Connect(function(dt)
         aimLab.Text = "RAMMEN läuft... | Modus: " .. ramLastMode
     elseif vehicleFlyOn then
         aimLab.Text = "Vehicle Fly | WASD + Space/Strg | Shift = Boost | Berührung = Fling"
+    elseif touchFlingOn then
+        aimLab.Text = "Touch Fling aktiv | Auto beruehren zum Flingen"
+    elseif walkFlingOn then
+        aimLab.Text = "Walk Fling aktiv | In Spieler/Teile laufen"
     elseif antiRunOverOn then
         aimLab.Text = "Anti Überfahren aktiv | Radius " .. antiRunOverRange
     elseif walkFlyOn then
@@ -2132,16 +2586,6 @@ RunService.Heartbeat:Connect(function(dt)
 end)
 
 RunService.Stepped:Connect(function()
-    if vehicleNoclipOn and not ramRunning then
-        local vehicle = getVehicle()
-        if vehicle then
-            for _, part in ipairs(vehicle:GetDescendants()) do
-                if part:IsA("BasePart") then
-                    part.CanCollide = false
-                end
-            end
-        end
-    end
     if noclipOn then
         local char = getChar()
         if char then
@@ -2243,6 +2687,6 @@ refreshPlayers()
 
 notify(
     "Universal Turbo v8.4.1",
-    "Geladen | B = Rammen | H = Auto zu dir | C = Objekte | V = WalkFly | M = Masse | N = Anti Überfahren | X = Panik | L = Fly2 | K = Zerstören | F = Boost | G = Bremse | J = Vehicle Fly | Shift+P Freecam",
+    "Geladen | B = Rammen | H = Auto zu dir | C = Objekte | V = WalkFly | M = Masse | N = Anti Überfahren | X = Panik | L = Fly2 | K = Zerstören | F = Boost | G = Bremse | J = Vehicle Fly | T = Touch Fling | Y = Walk Fling | U = Vehicle Noclip | Shift+P Freecam",
     5
 )
