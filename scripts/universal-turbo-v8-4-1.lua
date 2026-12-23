@@ -144,7 +144,11 @@ local trollSpinSpeed = 8
 local aimedName = "-"
 
 local vehicleFlyOn = false
-local vehicleFlySpeed = 80
+local vehicleFlySpeed = 500
+local vehicleFlyBoost = 1500
+local vehicleFlingOnTouch = true
+local vehicleFlingPower = 5000
+
 local vehicleNoclipOn = false
 local vehicleHoverOn = false
 local vehicleHoverHeight = 6
@@ -158,9 +162,9 @@ local vehicleBoostPower = 300
 local seatMaxSpeed = 200
 local seatTorque = 200
 
-local vehicleFlingOn = false
-local vehicleFlingConn = nil
-local vehicleFlingVel = nil
+local vehicleFlyBodyVel = nil
+local vehicleFlyBodyGyro = nil
+local vehicleFlyConn = nil
 
 local antiRunOverOn = false
 local antiRunOverRange = 30
@@ -198,14 +202,10 @@ local moveConn = nil
 local trollFlyConn = nil
 local trollSpinConn = nil
 local walkFlyConn = nil
-local vehicleFlyConn = nil
-local vehicleSpinConn = nil
-local vehicleFollowConn = nil
 
 local stopMove
 local stopSpectate
 local stopVehicleFly
-local stopVehicleFling
 
 local Window = Rayfield:CreateWindow({
     Name = "Universal Turbo v8.4.1",
@@ -638,6 +638,63 @@ local function checkCarTouch()
     end
 end
 
+local function flingOnTouch()
+    if not vehicleFlyOn or not vehicleFlingOnTouch then
+        return
+    end
+    local myVehicle = getVehicle()
+    local myMovePart = myVehicle and getMovePart(myVehicle)
+    if not myMovePart then
+        return
+    end
+    local myPos = myMovePart.Position
+    local flingRange = 12
+    for _, vehicle in ipairs(getAllVehicles()) do
+        if vehicle ~= myVehicle then
+            local movePart = getMovePart(vehicle)
+            if movePart then
+                local dist = (movePart.Position - myPos).Magnitude
+                if dist <= flingRange then
+                    local direction = (movePart.Position - myPos).Unit
+                    if direction.Magnitude < 0.1 then
+                        direction = Vector3.new(0, 1, 0)
+                    end
+                    pcall(function()
+                        movePart.AssemblyLinearVelocity = direction * vehicleFlingPower + Vector3.new(0, vehicleFlingPower * 0.5, 0)
+                        movePart.AssemblyAngularVelocity = Vector3.new(
+                            math.random(-50, 50),
+                            math.random(-50, 50),
+                            math.random(-50, 50)
+                        )
+                    end)
+                end
+            end
+        end
+    end
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            local targetRoot = player.Character:FindFirstChild("HumanoidRootPart")
+            if targetRoot then
+                local dist = (targetRoot.Position - myPos).Magnitude
+                if dist <= flingRange then
+                    local direction = (targetRoot.Position - myPos).Unit
+                    if direction.Magnitude < 0.1 then
+                        direction = Vector3.new(0, 1, 0)
+                    end
+                    pcall(function()
+                        targetRoot.AssemblyLinearVelocity = direction * vehicleFlingPower + Vector3.new(0, vehicleFlingPower * 0.5, 0)
+                        targetRoot.AssemblyAngularVelocity = Vector3.new(
+                            math.random(-30, 30),
+                            math.random(-30, 30),
+                            math.random(-30, 30)
+                        )
+                    end)
+                end
+            end
+        end
+    end
+end
+
 local function startWalkFly()
     local root = getRoot()
     if not root then
@@ -727,58 +784,83 @@ local function stopWalkFly()
 end
 
 local function startVehicleFly()
-    local vehicle = getVehicle()
-    if not vehicle then
+    local seat = getSeat()
+    if not seat then
         notify("Vehicle Fly", "Du sitzt in keinem Auto")
         return
     end
+    local vehicle = getVehicle()
+    local movePart = vehicle and getMovePart(vehicle)
+    if not movePart then
+        notify("Vehicle Fly", "Kein MovePart gefunden")
+        return
+    end
     vehicleFlyOn = true
-    vehicleFlyConn = RunService.RenderStepped:Connect(function(dt)
+    vehicleFlyBodyVel = Instance.new("BodyVelocity")
+    vehicleFlyBodyVel.Name = "VehicleFlyVel"
+    vehicleFlyBodyVel.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+    vehicleFlyBodyVel.P = 9e4
+    vehicleFlyBodyVel.Velocity = Vector3.zero
+    vehicleFlyBodyVel.Parent = movePart
+    vehicleFlyBodyGyro = Instance.new("BodyGyro")
+    vehicleFlyBodyGyro.Name = "VehicleFlyGyro"
+    vehicleFlyBodyGyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+    vehicleFlyBodyGyro.P = 9e4
+    vehicleFlyBodyGyro.CFrame = movePart.CFrame
+    vehicleFlyBodyGyro.Parent = movePart
+    local smoothVel = Vector3.zero
+    vehicleFlyConn = RunService.Heartbeat:Connect(function()
         if not vehicleFlyOn then
             return
         end
-        local seat = getSeat()
-        if not seat then
+        local currentSeat = getSeat()
+        if not currentSeat then
             stopVehicleFly()
             return
         end
-        local vehicle = getVehicle()
-        local movePart = vehicle and getMovePart(vehicle)
         local camera = getCamera()
-        if not movePart or not camera then
+        if not camera then
             return
         end
         local camCF = camera.CFrame
         local move = Vector3.zero
-        if UserInputService:IsKeyDown(Enum.KeyCode.W) then
-            move += camCF.LookVector
-        end
-        if UserInputService:IsKeyDown(Enum.KeyCode.S) then
-            move -= camCF.LookVector
-        end
-        if UserInputService:IsKeyDown(Enum.KeyCode.A) then
-            move -= camCF.RightVector
-        end
-        if UserInputService:IsKeyDown(Enum.KeyCode.D) then
-            move += camCF.RightVector
-        end
-        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
-            move += Vector3.new(0, 1, 0)
-        end
-        if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
-            move += Vector3.new(0, -1, 0)
-        end
         local speed = vehicleFlySpeed
         if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then
-            speed = vehicleFlySpeed * 2
+            speed = vehicleFlyBoost
         end
-        if move.Magnitude > 0 then
-            movePart.AssemblyLinearVelocity = move.Unit * speed
-        else
-            movePart.AssemblyLinearVelocity = Vector3.zero
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+            move += camCF.LookVector * speed
         end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+            move -= camCF.LookVector * speed
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+            move -= camCF.RightVector * speed
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+            move += camCF.RightVector * speed
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+            move += Vector3.new(0, speed, 0)
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+            move += Vector3.new(0, -speed, 0)
+        end
+        smoothVel = smoothVel:Lerp(move, 0.25)
+        if vehicleFlyBodyVel then
+            vehicleFlyBodyVel.Velocity = smoothVel
+        end
+        if vehicleFlyBodyGyro then
+            local lookDir = camCF.LookVector
+            lookDir = Vector3.new(lookDir.X, 0, lookDir.Z)
+            if lookDir.Magnitude > 0.01 then
+                local targetCF = CFrame.lookAt(movePart.Position, movePart.Position + lookDir.Unit)
+                vehicleFlyBodyGyro.CFrame = vehicleFlyBodyGyro.CFrame:Lerp(targetCF, 0.15)
+            end
+        end
+        flingOnTouch()
     end)
-    notify("Vehicle Fly", "An", 3)
+    notify("Vehicle Fly", "An | WASD + Space/Strg | Shift = Boost | Berührung = Fling", 3)
 end
 
 stopVehicleFly = function()
@@ -787,47 +869,13 @@ stopVehicleFly = function()
         vehicleFlyConn:Disconnect()
         vehicleFlyConn = nil
     end
-end
-
-local function startVehicleFling()
-    local seat = getSeat()
-    if not seat then
-        notify("Vehicle Fling", "Du sitzt in keinem Auto")
-        return
+    if vehicleFlyBodyVel then
+        vehicleFlyBodyVel:Destroy()
+        vehicleFlyBodyVel = nil
     end
-    vehicleFlingOn = true
-    local V9E9 = Vector3.one * 9e9
-    local V31 = Vector3.one * 31
-    vehicleFlingVel = Instance.new("BodyVelocity")
-    vehicleFlingVel.P = 1e6
-    vehicleFlingVel.MaxForce = Vector3.one * 1e6
-    vehicleFlingVel.Velocity = V9E9
-    vehicleFlingVel.Parent = seat
-    vehicleFlingConn = RunService.Heartbeat:Connect(function()
-        if not vehicleFlingOn then
-            return
-        end
-        local currentSeat = getSeat()
-        if not currentSeat then
-            stopVehicleFling()
-            return
-        end
-        pcall(function()
-            currentSeat.Velocity = V31
-        end)
-    end)
-    notify("Vehicle Fling", "An", 3)
-end
-
-stopVehicleFling = function()
-    vehicleFlingOn = false
-    if vehicleFlingConn then
-        vehicleFlingConn:Disconnect()
-        vehicleFlingConn = nil
-    end
-    if vehicleFlingVel then
-        vehicleFlingVel:Destroy()
-        vehicleFlingVel = nil
+    if vehicleFlyBodyGyro then
+        vehicleFlyBodyGyro:Destroy()
+        vehicleFlyBodyGyro = nil
     end
 end
 
@@ -1114,7 +1162,7 @@ InfoTab:CreateParagraph({
 
 InfoTab:CreateParagraph({
     Title = "Hotkeys",
-    Content = "B = Rammen | H = Auto zu dir | C = Objekte | V = WalkFly | M = Masse | N = Anti Überfahren | X = Panik | L = Fly2 | K = Zerstören | F = Boost | G = Bremse | Shift+P = Freecam | J = Vehicle Fling"
+    Content = "B = Rammen | H = Auto zu dir | C = Objekte | V = WalkFly | M = Masse | N = Anti Überfahren | X = Panik | L = Fly2 | K = Zerstören | F = Boost | G = Bremse | Shift+P = Freecam | J = Vehicle Fly"
 })
 
 SchutzTab:CreateToggle({
@@ -1342,7 +1390,7 @@ KraftTab:CreateSlider({
 })
 
 FahrzeugTab:CreateToggle({
-    Name = "Vehicle Fly",
+    Name = "Vehicle Fly (J)",
     CurrentValue = false,
     Callback = function(value)
         if value then
@@ -1354,12 +1402,40 @@ FahrzeugTab:CreateToggle({
 })
 
 FahrzeugTab:CreateSlider({
-    Name = "Vehicle Fly Speed",
-    Range = {20, 300},
-    Increment = 5,
-    CurrentValue = 80,
+    Name = "Fly Speed",
+    Range = {100, 2000},
+    Increment = 50,
+    CurrentValue = 500,
     Callback = function(value)
         vehicleFlySpeed = value
+    end
+})
+
+FahrzeugTab:CreateSlider({
+    Name = "Boost Speed (Shift)",
+    Range = {500, 5000},
+    Increment = 100,
+    CurrentValue = 1500,
+    Callback = function(value)
+        vehicleFlyBoost = value
+    end
+})
+
+FahrzeugTab:CreateToggle({
+    Name = "Fling bei Berührung",
+    CurrentValue = true,
+    Callback = function(value)
+        vehicleFlingOnTouch = value
+    end
+})
+
+FahrzeugTab:CreateSlider({
+    Name = "Fling Power",
+    Range = {1000, 20000},
+    Increment = 500,
+    CurrentValue = 5000,
+    Callback = function(value)
+        vehicleFlingPower = value
     end
 })
 
@@ -1408,30 +1484,16 @@ FahrzeugTab:CreateSlider({
     end
 })
 
-FahrzeugTab:CreateSection("Vehicle Fling")
-
-FahrzeugTab:CreateToggle({
-    Name = "Vehicle Fling (J)",
-    CurrentValue = false,
-    Callback = function(value)
-        if value then
-            startVehicleFling()
-        else
-            stopVehicleFling()
-        end
-    end
-})
-
 FahrzeugTab:CreateParagraph({
-    Title = "Vehicle Fling",
-    Content = "Setzt extreme Velocity auf den Seat. Kein Ziel nötig. Auto fliegt weg."
+    Title = "Vehicle Fly + Fling",
+    Content = "BodyVelocity 9e9 + BodyGyro. Auto schaut immer in Kamera-Richtung. WASD + Space/Strg | Shift = Boost. Berührung mit Auto/Spieler = Fling."
 })
 
 FahrzeugTab:CreateButton({
-    Name = "Fling stoppen",
+    Name = "Fly stoppen",
     Callback = function()
-        stopVehicleFling()
-        notify("Vehicle Fling", "Gestoppt")
+        stopVehicleFly()
+        notify("Vehicle Fly", "Gestoppt")
     end
 })
 
@@ -1852,11 +1914,11 @@ UserInputService.InputBegan:Connect(function(input, processed)
         ramTargetPlayer()
     end
     if input.KeyCode == Enum.KeyCode.J then
-        if vehicleFlingOn then
-            stopVehicleFling()
-            notify("Vehicle Fling", "Aus")
+        if vehicleFlyOn then
+            stopVehicleFly()
+            notify("Vehicle Fly", "Aus")
         else
-            startVehicleFling()
+            startVehicleFly()
         end
     end
     if input.KeyCode == Enum.KeyCode.F then
@@ -1925,9 +1987,6 @@ LocalPlayer.CharacterAdded:Connect(function()
     task.wait(1)
     if vehicleFlyOn then
         stopVehicleFly()
-    end
-    if vehicleFlingOn then
-        stopVehicleFling()
     end
     if massOn then
         applyMass(true)
@@ -2061,12 +2120,10 @@ RunService.Heartbeat:Connect(function(dt)
         end
     elseif ramRunning then
         aimLab.Text = "RAMMEN läuft... | Modus: " .. ramLastMode
-    elseif vehicleFlingOn then
-        aimLab.Text = "Vehicle Fling aktiv"
+    elseif vehicleFlyOn then
+        aimLab.Text = "Vehicle Fly | WASD + Space/Strg | Shift = Boost | Berührung = Fling"
     elseif antiRunOverOn then
         aimLab.Text = "Anti Überfahren aktiv | Radius " .. antiRunOverRange
-    elseif vehicleFlyOn then
-        aimLab.Text = "Vehicle Fly | WASD + Space/Strg | F Boost | G Bremse"
     elseif walkFlyOn then
         aimLab.Text = "WalkFly | WASD + Space/Strg"
     else
@@ -2186,6 +2243,6 @@ refreshPlayers()
 
 notify(
     "Universal Turbo v8.4.1",
-    "Geladen | B = Rammen | H = Auto zu dir | C = Objekte | V = WalkFly | M = Masse | N = Anti Überfahren | X = Panik | L = Fly2 | K = Zerstören | F = Boost | G = Bremse | J = Vehicle Fling | Shift+P Freecam",
+    "Geladen | B = Rammen | H = Auto zu dir | C = Objekte | V = WalkFly | M = Masse | N = Anti Überfahren | X = Panik | L = Fly2 | K = Zerstören | F = Boost | G = Bremse | J = Vehicle Fly | Shift+P Freecam",
     5
 )
