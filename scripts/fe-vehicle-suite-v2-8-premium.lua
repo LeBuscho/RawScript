@@ -2930,7 +2930,18 @@ icon = "sparkles",
 end)
 end)
 
-if not ok then
-print("### SUITE-FEHLER: " .. tostring(err))
+local TextChatService = game:GetService("TextChatService")
+local StarterGui = game:GetService("StarterGui")
+
+StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Chat, true)
+
+local chatWindow = TextChatService:FindFirstChildOfClass("ChatWindowConfiguration")
+local chatInputBar = TextChatService:FindFirstChildOfClass("ChatInputBarConfiguration")
+
+if chatWindow then
+	chatWindow.Enabled = true
 end
-print("### SUITE-ENDE erreicht (ok=" .. tostring(ok) .. ")")
+
+if chatInputBar then
+	chatInputBar.Enabled = true
+end
