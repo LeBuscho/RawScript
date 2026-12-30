@@ -36,7 +36,7 @@ fileName = "UniversalFEVehicleSuite_premium_v28",
 task.wait(0.5)
 pcall(function()
 Window:CreateTag({
-text = "PREMIUM",
+text = "v2.8 PREMIUM",
 color = Color3.fromRGB(168, 110, 246),
 })
 end)
@@ -1166,26 +1166,14 @@ end
 end
 end
 end
-if (walkFlingOn or autoAuraActive) and not hum.Sit and root then
-local nearPlayer = false
-for _, plr in ipairs(Players:GetPlayers()) do
-if plr ~= LocalPlayer and plr.Character then
-local tRoot = plr.Character:FindFirstChild("HumanoidRootPart")
-if tRoot and (tRoot.Position - root.Position).Magnitude <= 10 then
-nearPlayer = true
-break
-end
-end
-end
-if nearPlayer then
-local oldCF = root.CFrame
-root.AssemblyAngularVelocity = Vector3.new(0, walkFlingPower * 0.5, 0)
-task.defer(function()
+if (walkFlingOn or autoAuraActive) and not hum.Sit then
+local oldVel = root.AssemblyLinearVelocity
+root.AssemblyAngularVelocity = Vector3.new(0, walkFlingPower, 0)
+root.AssemblyLinearVelocity = oldVel * 1.05 + Vector3.new(0, 0.1, 0)
+RunService.RenderStepped:Wait()
 if root and root.Parent then
-root.CFrame = CFrame.new(oldCF.Position) * oldCF.Rotation
+root.AssemblyLinearVelocity = oldVel
 root.AssemblyAngularVelocity = Vector3.zero
-end
-end)
 end
 end
 end
