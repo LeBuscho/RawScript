@@ -36,7 +36,7 @@ fileName = "UniversalFEVehicleSuite_premium_v28",
 task.wait(0.5)
 pcall(function()
 Window:CreateTag({
-text = "v2.8 PREMIUM",
+text = "PREMIUM",
 color = Color3.fromRGB(168, 110, 246),
 })
 end)
@@ -222,7 +222,7 @@ local flingAllLoopTime = 2
 local flingAllAntiSit = true
 
 local keyVehicleFling = Enum.KeyCode.G
-local keyWalkFling = Enum.KeyCode.H
+local keyWalkFling = Enum.KeyCode.J
 local keyVehicleNoclip = Enum.KeyCode.N
 local keyVehicleFly = Enum.KeyCode.V
 local keyPlayerFly = Enum.KeyCode.F
@@ -1166,14 +1166,26 @@ end
 end
 end
 end
-if (walkFlingOn or autoAuraActive) and not hum.Sit then
-local oldVel = root.AssemblyLinearVelocity
-root.AssemblyAngularVelocity = Vector3.new(0, walkFlingPower, 0)
-root.AssemblyLinearVelocity = oldVel * 1.05 + Vector3.new(0, 0.1, 0)
-RunService.RenderStepped:Wait()
+if (walkFlingOn or autoAuraActive) and not hum.Sit and root then
+local nearPlayer = false
+for _, plr in ipairs(Players:GetPlayers()) do
+if plr ~= LocalPlayer and plr.Character then
+local tRoot = plr.Character:FindFirstChild("HumanoidRootPart")
+if tRoot and (tRoot.Position - root.Position).Magnitude <= 10 then
+nearPlayer = true
+break
+end
+end
+end
+if nearPlayer then
+local oldCF = root.CFrame
+root.AssemblyAngularVelocity = Vector3.new(0, walkFlingPower * 0.5, 0)
+task.defer(function()
 if root and root.Parent then
-root.AssemblyLinearVelocity = oldVel
+root.CFrame = CFrame.new(oldCF.Position) * oldCF.Rotation
 root.AssemblyAngularVelocity = Vector3.zero
+end
+end)
 end
 end
 end
@@ -1453,7 +1465,6 @@ local ESPTab = Window:CreateTab({ name = "ESP & Visuals", icon = "eye" })
 local WorldTab = Window:CreateTab({ name = "World & Server", icon = "globe" })
 local FunTab = Window:CreateTab({ name = "Extras & Fun", icon = "party-popper" })
 local RivieraTab = Window:CreateTab({ name = "Italian Riviera", icon = "palmtree" })
-local TeleportTab = Window:CreateTab({ name = "Teleport (TP)", icon = "map-pin" })
 local SettingsTab = Window:CreateTab({ name = "Settings", icon = "settings" })
 
 ProtectionTab:CreateSection({ name = "Überleben & Anti-Exploit" })
@@ -1599,36 +1610,6 @@ increment = 1,
 value = 5,
 callback = function(value)
 minTargetSpeed = value
-end,
-})
-
-VehicleTab:CreateSection({ name = "Fremde Fahrzeuge" })
-VehicleTab:CreateToggle({
-name = "Seat-Kick-Schutz (Fahrersitz halten)",
-description = "Retry-Loop: versucht so lange, dich in den gemerkten Fahrersitz zurückzusetzen, bis es klappt.",
-flag = "SeatKickProtect",
-value = false,
-callback = function(value)
-if value then
-seatKickProtectOn = true
-else
-disableSeatKickProtect()
-end
-end,
-})
-
-VehicleTab:CreateSection({ name = "Beifahrer fahren" })
-VehicleTab:CreateToggle({
-name = "Beifahrer fahren (Passenger Drive)",
-description = "Steuere das Fahrzeug, während du visuell auf dem Beifahrersitz sitzt.",
-flag = "PassengerDrive",
-value = false,
-callback = function(value)
-if value then
-passengerDriveOn = true
-else
-disablePassengerDrive()
-end
 end,
 })
 
@@ -1785,15 +1766,6 @@ vehicleHornSpamOn = value
 end,
 })
 VehicleTab:CreateButton({
-name = "180° Wendemanöver",
-callback = function()
-local v = getVehicle()
-if v then
-v:PivotTo(v:GetPivot() * CFrame.Angles(0, math.pi, 0))
-end
-end,
-})
-VehicleTab:CreateButton({
 name = "Nächstes leeres Fahrzeug besetzen",
 callback = function()
 local hum = getHum()
@@ -1854,100 +1826,6 @@ increment = 1000,
 value = 20000,
 callback = function(value)
 walkFlingPower = value
-end,
-})
-
-PlayerTab:CreateSection({ name = "Fling All" })
-local flingAllRunning = false
-PlayerTab:CreateSlider({
-name = "Fling All Loop-Dauer (Sek)",
-flag = "FlingAllLoopTime",
-range = { 1, 10 },
-increment = 1,
-value = 2,
-callback = function(value)
-flingAllLoopTime = value
-end,
-})
-PlayerTab:CreateToggle({
-name = "Fling All Anti-Sit",
-description = "Während des Loop-TPs wird Sitzen komplett blockiert (Seat-State deaktiviert).",
-flag = "FlingAllAntiSit",
-value = true,
-callback = function(value)
-flingAllAntiSit = value
-end,
-})
-PlayerTab:CreateButton({
-name = "Fling All (Exakte CFrame Loop-TP + Anti-Sit)",
-callback = function()
-    if flingAllRunning then return end
-    flingAllRunning = true
-    task.spawn(function()
-        local players = Players:GetPlayers()
-        for _, plr in ipairs(players) do
-            if not flingAllRunning or unloaded then break end
-            if plr == LocalPlayer or not plr.Character then continue end
-            local targetRoot = plr.Character:FindFirstChild("HumanoidRootPart")
-            if not targetRoot then continue end
-            local root = getRoot()
-            local hum = getHum()
-            if not root or not hum then continue end
-            -- Anti-Sit: Seat/Seated-State blockieren
-            if flingAllAntiSit then
-                pcall(function()
-                    hum:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
-                    hum.Sit = false
-                end)
-            end
-            local endTime = os.clock() + flingAllLoopTime
-            -- Exakte CFrame Loop-TP für die eingestellte Dauer
-            while flingAllRunning and not unloaded and os.clock() < endTime do
-                local tChar = plr.Character
-                local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart")
-                if not tRoot then break end
-                pcall(function()
-                    if flingAllAntiSit then hum.Sit = false end
-                    root.CFrame = tRoot.CFrame
-                    root.AssemblyLinearVelocity = Vector3.zero
-                    root.AssemblyAngularVelocity = Vector3.zero
-                end)
-                RunService.RenderStepped:Wait()
-            end
-            walkFlingOn = true
-            task.wait(0.4)
-            walkFlingOn = false
-            if flingAllAntiSit then
-                pcall(function()
-                    hum:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
-                end)
-            end
-            zeroVelocity(getChar())
-            task.wait(0.2)
-        end
-        local hum2 = getHum()
-        if hum2 and flingAllAntiSit then
-            pcall(function() hum2:SetStateEnabled(Enum.HumanoidStateType.Seated, true) end)
-        end
-        walkFlingOn = false
-        zeroVelocity(getChar())
-        flingAllRunning = false
-        pcall(function()
-            Window:Toast({ title = "Fling All v2.8", subtitle = "Fertig", icon = "zap" })
-        end)
-    end)
-end,
-})
-PlayerTab:CreateButton({
-name = "Fling All Stoppen",
-callback = function()
-    flingAllRunning = false
-    walkFlingOn = false
-    local hum = getHum()
-    if hum then
-        pcall(function() hum:SetStateEnabled(Enum.HumanoidStateType.Seated, true) end)
-    end
-    zeroVelocity(getChar())
 end,
 })
 
@@ -2029,22 +1907,6 @@ playerInfJumpOn = value
 end,
 })
 PlayerTab:CreateToggle({
-name = "Air Swim (In der Luft schwimmen)",
-flag = "PlayerAirSwim",
-value = false,
-callback = function(value)
-playerSwimAirOn = value
-end,
-})
-PlayerTab:CreateToggle({
-name = "Player Spinbot",
-flag = "PlayerSpin",
-value = false,
-callback = function(value)
-playerSpinOn = value
-end,
-})
-PlayerTab:CreateToggle({
 name = "Strg + Klick Teleport (Click TP)",
 flag = "PlayerClickTP",
 value = false,
@@ -2122,23 +1984,6 @@ flag = "PlayerESPColor",
 color = playerEspColor,
 callback = function(col)
 playerEspColor = col
-end,
-})
-ESPTab:CreateToggle({
-name = "Vehicle ESP (Modell, Fahrer & Distanz)",
-flag = "VehicleESP",
-value = false,
-callback = function(value)
-vehicleEspOn = value
-if not value then clearESPByTag("Vehicle") end
-end,
-})
-ESPTab:CreateColorPicker({
-name = "Vehicle ESP Farbe",
-flag = "VehicleESPColor",
-color = vehicleEspColor,
-callback = function(col)
-vehicleEspColor = col
 end,
 })
 ESPTab:CreateSlider({
@@ -2226,15 +2071,6 @@ callback = function(value)
 antiAfkOn = value
 end,
 })
-WorldTab:CreateToggle({
-name = "Auto ProximityPrompts (Auto-Interaktion)",
-description = "Löst Türen, Sitze und Items in deiner Nähe automatisch aus.",
-flag = "UtilAutoPrompt",
-value = false,
-callback = function(value)
-autoPromptOn = value
-end,
-})
 WorldTab:CreateInput({
 name = "Chat Spam Text",
 value = "FE Suite v2.8",
@@ -2259,39 +2095,8 @@ callback = function()
 TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
 end,
 })
-WorldTab:CreateButton({
-name = "Server Hop (Neuer Server)",
-callback = function()
-pcall(function()
-local url = "https://roblox.com" .. tostring(game.PlaceId) .. "/servers/Public?sortOrder=Asc&limit=100"
-local data = HttpService:JSONDecode(game:HttpGet(url))
-for _, srv in ipairs(data.data or {}) do
-if srv.id ~= game.JobId and srv.playing < srv.maxPlayers then
-TeleportService:TeleportToPlaceInstance(game.PlaceId, srv.id, LocalPlayer)
-break
-end
-end
-end)
-end,
-})
 
 FunTab:CreateSection({ name = "Fahrzeug Fun" })
-FunTab:CreateButton({
-name = "Rocket Boost (Auto nach vorn schießen)",
-callback = function()
-local v = getVehicle()
-local movePart = v and getMovePart(v)
-if movePart then
-pcall(function()
-movePart.Anchored = false
-movePart.AssemblyLinearVelocity = movePart.CFrame.LookVector * 400
-end)
-pcall(function()
-Window:Toast({ title = "Rocket Boost", subtitle = "Woooosh!", icon = "rocket" })
-end)
-end
-end,
-})
 FunTab:CreateToggle({
 name = "Fahrzeug Freezen (Anchor)",
 description = "Friert dein Fahrzeug komplett ein (Anchored). Toggle aus = taut wieder auf.",
@@ -2311,17 +2116,6 @@ end
 else
 unfreezeVehicle()
 end
-end
-end,
-})
-FunTab:CreateButton({
-name = "Fahrzeug zu mir holen (Bring)",
-callback = function()
-local v = getVehicle()
-local root = getRoot()
-if v and root then
-zeroVelocity(v)
-v:PivotTo(CFrame.new(root.CFrame.Position + root.CFrame.LookVector * 8 + Vector3.new(0, 2, 0)))
 end
 end,
 })
@@ -2346,65 +2140,6 @@ local root = getRoot()
 if root and savedPosition then
 zeroVelocity(getChar())
 root.CFrame = savedPosition + Vector3.new(0, 3, 0)
-end
-end,
-})
-FunTab:CreateToggle({
-name = "Moon Gravity (Niedrige Schwerkraft)",
-flag = "FunMoonGravity",
-value = false,
-callback = function(value)
-moonGravityOn = value
-if not value then
-workspace.Gravity = originalGravity
-end
-end,
-})
-
-FunTab:CreateSection({ name = "Kamera & Effekte" })
-FunTab:CreateToggle({
-name = "Kamera-Spin (Kamera dreht sich)",
-flag = "FunCameraSpin",
-value = false,
-callback = function(value)
-cameraSpinOn = value
-if not value then
-cameraSpinAngle = 0
-end
-end,
-})
-FunTab:CreateSlider({
-name = "Kamera-Spin Geschwindigkeit",
-flag = "FunCameraSpinSpeed",
-range = { 5, 180 },
-increment = 5,
-value = 30,
-callback = function(value)
-cameraSpinSpeed = value
-end,
-})
-FunTab:CreateToggle({
-name = "Player Trail (Neon-Spur hinter dir)",
-flag = "FunTrail",
-value = false,
-callback = function(value)
-playerTrailOn = value
-if value then
-enableTrail()
-else
-disableTrail()
-end
-end,
-})
-FunTab:CreateToggle({
-name = "Self Glow (Lila Highlight auf dir)",
-flag = "FunSelfGlow",
-value = false,
-callback = function(value)
-selfGlowOn = value
-if not value and glowHighlight then
-pcall(function() glowHighlight:Destroy() end)
-glowHighlight = nil
 end
 end,
 })
@@ -2501,131 +2236,6 @@ end
 end,
 })
 
-TeleportTab:CreateSection({ name = "Teleport Ziele (NX_GPSPoints)" })
-local tpTargets = {
-"BUSCOMPANY",
-"CARABINIERI BASE",
-"CARDEALERSHIP",
-"CLUB",
-"EMS STATION",
-"Foodguy#1",
-"Foodguy#2",
-"Foodguy#3",
-"Foodguy#4",
-"Foodguy#5",
-"GASSTATION#1",
-"GASSTATION#2",
-"GASSTATION#3",
-"GUN DEALER#1",
-"GUN DEALER#2",
-"GUN DEALER#3",
-"GUN DEALER#4",
-"GUN DEALER#5",
-"GUN DEALER#6",
-"HIGHWAY#1",
-"HIGHWAY#10",
-"HIGHWAY#11",
-"HIGHWAY#12",
-"HIGHWAY#13",
-"HIGHWAY#14",
-"HIGHWAY#15",
-"HIGHWAY#16",
-"HIGHWAY#17",
-"HIGHWAY#18",
-"HIGHWAY#19",
-"HIGHWAY#2",
-"HIGHWAY#3",
-"HIGHWAY#4",
-"HIGHWAY#5",
-"HIGHWAY#6",
-"HIGHWAY#7",
-"HIGHWAY#8",
-"HIGHWAY#9",
-"LARGO SARAGAT#1",
-"LARGO SARAGAT#2",
-"LARGO SARAGAT#3",
-"LARGO SARAGAT#4",
-"LARGO SARAGAT#5",
-"LARGO SARAGAT#6",
-"MECHANIC#1",
-"MECHANIC#2",
-"MILITARY BASE",
-"POLICE STATION",
-"PREFETTURA",
-"PROVINCE ROAD#1",
-"PROVINCE ROAD#10",
-"PROVINCE ROAD#11",
-"PROVINCE ROAD#2",
-"PROVINCE ROAD#3",
-"PROVINCE ROAD#4",
-"PROVINCE ROAD#5",
-"PROVINCE ROAD#6",
-"PROVINCE ROAD#7",
-"PROVINCE ROAD#8",
-"PROVINCE ROAD#9",
-"STATE ROAD#1",
-"STATE ROAD#2",
-"STATE ROAD#3",
-"TRUCKCOMPANY",
-"VIA COLOMBO#1",
-"VIA COLOMBO#2",
-"VIA COLOMBO#3",
-"VIA COLOMBO#4",
-"VIA DANTE#1",
-"VIA DANTE#2",
-"VIA DEI FIORI#1",
-"VIA DEI FIORI#2",
-"VIA DEI FIORI#3",
-"VIA DEI GIRASOLI#1",
-"VIA DEI GIRASOLI#2",
-"VIA DEI GIRASOLI#3",
-"VIA DEI GIRASOLI#4",
-"VIA DEI GIRASOLI#5",
-"VIA DEI GIRASOLI#6",
-"VIA DEI GIRASOLI#7",
-"VIA DEI GIRASOLI#8",
-"VIA DEI GIRASOLI#9",
-"VIA DELLA CITTA'#1",
-"VIA DELLA CITTA'#2",
-"VIA DELLA CITTA'#3",
-"VIA SANT'ANTONIO#1",
-"VIA SANT'ANTONIO#2",
-"VIA SANT'ANTONIO#3",
-"VIALE DEL PREFETTO#1",
-"VIALE VESPUCCI#1",
-"VIALE VESPUCCI#2",
-"VIALE VESPUCCI#3",
-}
-
-local function teleportToGps(name)
-local rs = game:GetService("ReplicatedStorage")
-local gpsFolder = rs:FindFirstChild("NX_GPSPoints")
-local target = gpsFolder and gpsFolder:FindFirstChild(name)
-if not target then return end
-local root = getRoot()
-if not root then return end
-local basePos = target:IsA("BasePart") and target.Position or (target:IsA("Model") and target:GetPivot().Position)
-local function offsetSpots()
-return { Vector3.new(4, 0, 0), Vector3.new(-4, 0, 0), Vector3.new(0, 0, 4), Vector3.new(0, 0, -4) }
-end
-zeroVelocity(getChar())
-pcall(function()
-root.CFrame = CFrame.new(basePos + Vector3.new(0, 4, 0))
-end)
-pcall(function()
-Window:Toast({ title = "Teleport", subtitle = name, icon = "map-pin" })
-end)
-end
-
-for _, name in ipairs(tpTargets) do
-TeleportTab:CreateButton({
-name = name,
-callback = function()
-teleportToGps(name)
-end,
-})
-end
-
 SettingsTab:CreateSection({ name = "Hotkeys anpassen" })
 SettingsTab:CreateKeybind({
 name = "Vehicle Touch Fling Hotkey",
@@ -2636,7 +2246,7 @@ keyVehicleFling = key
 end,
 })
 SettingsTab:CreateKeybind({
-name = "Walkfling Hotkey",
+name = "Walkfling Aura Hotkey",
 flag = "KeyWalkFling",
 value = keyWalkFling,
 onChanged = function(key)
@@ -2795,11 +2405,11 @@ icon = "zap",
 })
 end)
 elseif matchesBind(input, keyWalkFling) then
-local newState = not walkFlingOn
-walkToggle:Set(newState)
+local newState = not playerFlingAuraOn
+playerFlingAuraOn = newState
 pcall(function()
 Window:Toast({
-title = "Walkfling",
+title = "Walkfling Aura",
 subtitle = newState and "Aktiviert" or "Deaktiviert",
 icon = "user",
 })
