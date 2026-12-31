@@ -209,6 +209,9 @@ local fullbrightOn = false
 local noFogOn = false
 local customFovOn = false
 local customFovValue = 90
+local bwrpBlurOn = false
+local bwrpHidden = {}
+local bwrpEmoteTrack = nil
 local freecamOn = false
 local freecamSpeed = 60
 
@@ -1335,6 +1338,23 @@ freecamPos += moveVec.Unit * freecamSpeed * dt
 end
 cam.CFrame = CFrame.new(freecamPos) * rotCFrame
 end
+if bwrpBlurOn and cam then
+for _, effect in ipairs(cam:GetChildren()) do
+if effect:IsA("BlurEffect") and (effect.Name == "BWRP_HungerBlur" or effect.Name == "BWRP_SurvivalTone") then
+if not bwrpHidden[effect] then
+bwrpHidden[effect] = effect.Enabled
+end
+effect.Enabled = false
+end
+end
+elseif cam then
+for effect, wasEnabled in pairs(bwrpHidden) do
+if effect and effect.Parent then
+effect.Enabled = wasEnabled
+end
+end
+table.clear(bwrpHidden)
+end
 end
 
 local lastChatTime = 0
@@ -1452,7 +1472,7 @@ local PlayerTab = Window:CreateTab({ name = "Spieler FE", icon = "user" })
 local ESPTab = Window:CreateTab({ name = "ESP & Visuals", icon = "eye" })
 local WorldTab = Window:CreateTab({ name = "World & Server", icon = "globe" })
 local FunTab = Window:CreateTab({ name = "Extras & Fun", icon = "party-popper" })
-local RivieraTab = Window:CreateTab({ name = "Italian Riviera", icon = "palmtree" })
+local BWRPTab = Window:CreateTab({ name = "BW RP", icon = "shield" })
 local SettingsTab = Window:CreateTab({ name = "Settings", icon = "settings" })
 
 ProtectionTab:CreateSection({ name = "Überleben & Anti-Exploit" })
@@ -2174,53 +2194,99 @@ ultraZoomValue = value
 end,
 })
 
-RivieraTab:CreateSection({ name = "Italian Riviera — Game Features" })
-RivieraTab:CreateToggle({
-name = "Infinite Stamina",
-description = "Spammt SetSprinting(false) an den Server — Stamina läuft nie runter.",
-flag = "RivieraInfStamina",
-value = false,
+BWRPTab:CreateSection({ name = "BW RP Emotes" })
+local bwrpEmoteSpeed = 1
+local bwrpSelectedEmote = nil
+BWRPTab:CreateSlider({
+name = "Emote Speed",
+flag = "BWRPEmoteSpeed",
+range = { 0.1, 5 },
+increment = 0.1,
+value = 1,
 callback = function(value)
-rivieraStaminaOn = value
-end,
-})
-RivieraTab:CreateToggle({
-name = "Torino Koala Urban Spawnen",
-description = "Spawnt den Torino Koala Urban über den Car Dealer (Toggle an = spawnen, aus = Menü schließen).",
-flag = "RivieraSpawnKoala",
-value = false,
-callback = function(value)
-if value then
-rivieraSpawnCar("Torino Koala Urban")
+bwrpEmoteSpeed = value
+if bwrpEmoteTrack then
+bwrpEmoteTrack:AdjustSpeed(bwrpEmoteSpeed)
 end
 end,
 })
-RivieraTab:CreateButton({
-name = "Car-Spawn Panel öffnen/schließen",
+local function playBwrpEmote(animId)
+local hum = getHum()
+if not hum then return end
+local animator = hum:FindFirstChildOfClass("Animator")
+if not animator then
+animator = Instance.new("Animator")
+animator.Parent = hum
+end
+if bwrpEmoteTrack then
+bwrpEmoteTrack:Stop()
+bwrpEmoteTrack = nil
+end
+local anim = Instance.new("Animation")
+anim.AnimationId = animId
+bwrpEmoteTrack = animator:LoadAnimation(anim)
+bwrpEmoteTrack:Play()
+bwrpEmoteTrack:AdjustSpeed(bwrpEmoteSpeed)
+end
+local function stopBwrpEmote()
+if bwrpEmoteTrack then
+bwrpEmoteTrack:Stop()
+bwrpEmoteTrack = nil
+end
+end
+local emoteConfig = game:GetService("ReplicatedStorage"):FindFirstChild("Configs")
+if emoteConfig then
+emoteConfig = emoteConfig:FindFirstChild("Social")
+if emoteConfig then
+emoteConfig = emoteConfig:FindFirstChild("Emotes")
+end
+end
+if emoteConfig then
+for _, emote in ipairs(emoteConfig:GetChildren()) do
+if emote:IsA("Animation") then
+local animId = emote.AnimationId
+local emoteName = emote.Name
+BWRPTab:CreateButton({
+name = emoteName,
 callback = function()
-rivieraSpawnCar("Torino Koala Urban")
+bwrpSelectedEmote = animId
+playBwrpEmote(animId)
 end,
 })
-RivieraTab:CreateInput({
-name = "Eigenes Auto (Genauer Name)",
-placeholder = "z.B. Torino Koala Urban",
-flag = "RivieraCustomCar",
-callback = function(text)
-if text and text ~= "" then
-rivieraSpawnCar(text)
+end
+end
+end
+BWRPTab:CreateButton({
+name = "Emote abspielen",
+callback = function()
+if bwrpSelectedEmote then
+playBwrpEmote(bwrpSelectedEmote)
 end
 end,
 })
-RivieraTab:CreateToggle({
-name = "Auto-Respawn (2x Remote + automatisch)",
-description = "Feuert das Remote 2x, danach automatisch weiter. Toggle zum Stoppen.",
-flag = "RivieraAutoRespawn",
+BWRPTab:CreateButton({
+name = "Emote stoppen",
+callback = function()
+stopBwrpEmote()
+end,
+})
+BWRPTab:CreateSection({ name = "BW RP Sonstiges" })
+BWRPTab:CreateToggle({
+name = "Hunger-Unschärfe aus",
+flag = "BWRPBlur",
 value = false,
 callback = function(value)
-rivieraAutoRespawn = value
-if value then
-rivieraSpawnCar("Torino Koala Urban")
-end
+bwrpBlurOn = value
+end,
+})
+BWRPTab:CreateButton({
+name = "Kontostand und Rang",
+callback = function()
+local cash = LocalPlayer:GetAttribute("Cash") or 0
+local rank = LocalPlayer:GetAttribute("RankName") or "Kein Rang"
+pcall(function()
+Window:Toast({ title = "BW RP", subtitle = "Cash: " .. tostring(cash) .. " | Rang: " .. tostring(rank), icon = "wallet" })
+end)
 end,
 })
 
